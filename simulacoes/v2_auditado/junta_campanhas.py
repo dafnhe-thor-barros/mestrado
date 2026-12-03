@@ -29,6 +29,7 @@ import janela_pue as jp
 
 CHAVES_CFG = ("norb", "norb_sint", "burst_per_orbit", "quick", "ckpt", "worker", "janela_pue")
 NOMES = dict(rc.NOMES)
+JANELA_P5 = False   # RC-06: True => o P5 usa a janela de k orbitas (--janela-p5); ajustado em main()
 HASHES = (("contrato", "contrato_sha256"), ("ckpt", "ckpt_sha256"), ("rtune", "rtune_sha256"))
 
 
@@ -138,6 +139,20 @@ def checa_compat(infos, forca=False):
     return erros, avisos
 
 
+def avisos_duplicatas(nome, i):
+    """RC-04: identidades de execucao repetidas DENTRO de uma pasta (ex.: retomada com --chunk diferente gera partes duplicadas). So avisa: se algum bloco tiver outra coluna
+    distintiva, um aviso pode ser falso positivo; confira os exemplos."""
+    cols = list(dict.fromkeys(["bloco"] + list(rc.KEYS) + ["ctrl", "seed", "burst_per_orbit"]))
+    cont = {}
+    for r in i["linhas"]:
+        k = tuple(rc._texto_chave(r.get(c), "-") for c in cols)
+        cont[k] = cont.get(k, 0) + 1
+    dup = [(k, v) for k, v in cont.items() if v > 1]
+    if not dup:
+        return []
+    return ["%s: %d identidades de execucao repetidas (%d execucoes a mais); exemplo: %s x%d. Retomada com --chunk diferente? As duplicatas entram em dobro nas medias." % (nome, len(dup), sum(v - 1 for _, v in dup), "|".join(dup[0][0]), dup[0][1])]
+
+
 def le_latencia(pasta):
     p = os.path.join(pasta, "latencia_isolada.json")
     if not os.path.exists(p):
@@ -217,7 +232,7 @@ def _nat(o):
 
 def analisa(nome, linhas, div, lat, k):
     try:
-        v = rc.calcula_veredito(linhas, lat, diverg=div)
+        v = rc.calcula_veredito(linhas, lat, diverg=div, janela_k=(k if JANELA_P5 else None))
     except Exception as e:
         v = {"erro": "%s: %s" % (type(e).__name__, str(e)[:300]), "n_execucoes": len(linhas)}
     pue = jp.resume(linhas, k)
@@ -232,8 +247,10 @@ def main(argv=None):
     ap.add_argument("--janela", type=int, default=None, help="janela de PUE em orbitas (padrao: janela_pue do campanha_config da 1a pasta, ou 9)")
     ap.add_argument("--forca", action="store_true", help="transforma incompatibilidades de config/hash em avisos (sementes repetidas continuam sendo erro)")
     ap.add_argument("--out", default="m5_juntas")
+    ap.add_argument("--janela-p5", dest="janela_p5", action="store_true", help="RC-06: o P5 usa a janela de PUE periodico de --janela orbitas (padrao: dE_over_ti_last3, 3 orbitas)")
     ap.add_argument("--autoteste", action="store_true")
     a = ap.parse_args(argv)
+    globals()["JANELA_P5"] = bool(a.janela_p5)
     if a.autoteste:
         autoteste()
         return 0
@@ -247,6 +264,7 @@ def main(argv=None):
     k = a.janela or int(((infos[0][1]["cfg"] or {}).get("janela_pue")) or 9)
     lat = le_latencia(a.lat) if a.lat else None
     erros, avisos = checa_compat(infos, a.forca) if len(infos) > 1 else ([], [])
+    avisos = list(avisos) + [m for n, i in infos for m in avisos_duplicatas(n, i)]      # RC-04
     for n, i in infos[:1] if len(infos) == 1 else []:
         if i["n_com_orb"] < i["n_exec"]:
             avisos.append("%s: %d de %d execucoes sem listas orb_*" % (n, i["n_exec"] - i["n_com_orb"], i["n_exec"]))

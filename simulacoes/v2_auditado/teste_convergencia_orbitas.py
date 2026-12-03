@@ -1,5 +1,6 @@
 """teste_convergencia_orbitas.py -- convergencia por orbita (transiente) e recarga do BESS a partir de varias cargas iniciais.
-ESCRITO SEM TER SIDO EXECUTADO. Nao edita nenhum arquivo congelado: so importa marco5_tems.run_scenario e passa cfg_over={"soc0": x}.
+Rodado no conv_curto (TEMS_RC3, 20 orbitas, soc0 0,20 e 0,95) com tolerancia de fronteira 1e-9; desde o Modulo #12 (CV-01) a tolerancia e TB = 1e-6. Os conv_curto ja gravados NAO foram refeitos:
+medicao em 20 orbitas (k=9) mostrou efeito desprezivel (rel_final 2,79e-5 contra 4,15e-5; limiar 1e-3). Nao edita nenhum arquivo congelado: so importa marco5_tems.run_scenario e passa cfg_over={"soc0": x}.
 (marco5_tems.py L503: soc0 = cfg.get("soc0", c["soc_max"]); run_scenario L646-647: cfg.update(cfg_over).)
 
 Por orbita k (1..N) mede: SoC no fim, SoC min/max, vazao (f/f_max), T_j max [C] e |dE|/E_TI (criterio do PUE periodico, 1 orbita).
@@ -31,6 +32,7 @@ import numpy as np
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
 TOL = {"soc_end": 0.002, "tops": 0.001, "tj_max_C": 0.1, "dE_over_ti": 1e-3}
+TB = 1e-6   # CV-01 (Modulo #12): tolerancia de fronteira de orbita = marco5_tems._TB = janela_pue.TB. Os instantes da simulacao sao arredondados a 1e-6 s; com 1e-9 uma amostra em k*T+3e-7 caia na orbita seguinte.
 
 
 def por_orbita(ser, T, ecap, fmax, soc0, norb, t0k=273.15):
@@ -39,7 +41,7 @@ def por_orbita(ser, T, ecap, fmax, soc0, norb, t0k=273.15):
     soc, f, p_ti, tj = np.array(ser["soc"], float), np.array(ser["f"], float), np.array(ser["p_ti"], float), np.array(ser["tj"], float) - t0k
     rows, prev = [], float(soc0)
     for k in range(norb):
-        m = (t > k * T + 1e-9) & (t <= (k + 1) * T + 1e-9)
+        m = (t > k * T + TB) & (t <= (k + 1) * T + TB)
         if not m.any():
             break
         ti_wh = float(np.sum(p_ti[m] * h[m]) / 3600.0)

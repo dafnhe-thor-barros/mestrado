@@ -1,4 +1,4 @@
-"""gerar_figuras_marco5.py -- Gera figuras 2x2 (300 DPI) do Marco 5 a partir de m5_n20_4860_s10_29/."""
+"""gerar_figuras_marco5.py -- Gera figuras 2x2 (300 DPI) do Marco 5 a partir de m5_n20_4860_v2_dev/."""
 import csv
 import json
 import os
@@ -11,7 +11,7 @@ import numpy as np
 DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(DIR, "..", ".."))
 FIG_DIR = os.path.join(ROOT, "figuras")
-CAMP_DIR = os.path.join(DIR, "m5_n20_4860_s10_29")
+CAMP_DIR = os.path.join(DIR, "m5_n20_4860_v2_dev")
 TRACES_PATH = os.path.join(CAMP_DIR, "m5_traces_figuras.json")
 
 plt.rcParams.update({
@@ -164,7 +164,7 @@ def main():
             ax_lat.text(bar.get_x() + bar.get_width()/2, h + 1.2, f"{h:.2f}", ha="center", va="bottom", fontsize=8.5)
     ax_lat.set_xticks(xl)
     ax_lat.set_xticklabels(cats)
-    ax_lat.set_ylim(0, 78)
+    ax_lat.set_ylim(0, 82)
     ax_lat.set_ylabel("Tempo de decisão completa (ms)")
     ax_lat.set_title(rf"(b) Latência isolada em \texttt{{i5-8500T}} (PINN ${speedup:.2f}\times$ mais rápida)".replace(".", "{,}"))
     ax_lat.legend(loc="upper right", frameon=True)
@@ -191,8 +191,8 @@ def main():
     print("P5 atribuiveis:", [(d["bloco"], d["cenario"], d["sensor"], d["quant"], round(100*d["dif_media"], 3)) for d in ver["P5"]["detalhe"] if d["atribuivel_a_PINN"]])
     xp = np.arange(len(ctrls_pue))
     wp = 0.34
-    ax_pue.bar(xp - wp/2, j3, wp, color="#9edae5", edgecolor="#17becf", label="Janela 3 órbitas")
-    ax_pue.bar(xp + wp/2, j9, wp, color="#2ca02c", label="Janela 9 órbitas (emenda)")
+    ax_pue.bar(xp - wp/2, j3, wp, color="#9edae5", edgecolor="#17becf", label="Janela 3 órbitas (primária)")
+    ax_pue.bar(xp + wp/2, j9, wp, color="#2ca02c", label="Janela 9 órbitas (exploratória)")
     ax_pue.set_xticks(xp)
     ax_pue.set_xticklabels(ctrls_pue, fontsize=8.0)
     ax_pue.set_ylim(0, 115)

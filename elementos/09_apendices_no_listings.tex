@@ -32,18 +32,18 @@ Albedo; emissão IR terrestre & $0{,}30 \pm 0{,}02$; $237 \pm 7$ & —; W/m$^2$ 
 Órbita SSO ($h$, $i$, LTAN, $t_{ecl}$) & $700$; $98{,}188^\circ$; $18\text{h}00$; $1.105{,}39$ & km; $^\circ$; h; s & Calculado (\texttt{modelo\_orbital.py}); ref. \cite{nasa2018gdc} \\
 Célula FV Spectrolab XTJ (BOL) & $29{,}5\%$; $59{,}65$; $2{,}348$; $17{,}02$ & \%; cm$^2$; V; mA/cm$^2$ & Fonte primária: Datasheet Spectrolab XTJ \cite{spectrolab_xtj_prime} \\
 Arranjo FV EOL ($50\text{ kW}$ a $65^\circ\text{C}$) & $27.073$ cél.; $161{,}49$ / $179{,}43$ & —; m$^2$ & Calculado (\texttt{modelo\_fv.py}) \\
-Eficiências ($\eta_{buck}$, $\eta_{dab}$, $\eta_{bd}$, $\eta_{pol}$) & $0{,}91$; $0{,}9655$; $0{,}97$; $1{,}00$ & — & Hipóteses de projeto (fronteira $48\text{ V}$) \\
-Carga auxiliar ($P_{aux}$ / $Q_{aux}$) & $1.000{,}0$ / $903{,}2$ & W & Hipótese de projeto (fração óptica OISL) \\
-Célula BESS Saft VES~16 & $3{,}6$; $4{,}5$; $0{,}115$; $140$ & V; Ah; kg; Wh/kg & Fonte primária: Datasheet Saft VES~16 \cite{saft_ves16} \\
+Eficiências ($\eta_{buck}$, $\eta_{dab}$, $\eta_{bd}$, $\eta_{pol}$) & $0{,}91$; $0{,}9655$; $0{,}97$; $1{,}00$ & — & Hipóteses de projeto (plausibilidade: SAR/B2R $90\text{--}98\%$ \cite{torres2023sar,barbero2017as400}; DAB $95{,}5\text{--}98{,}5\%$ \cite{ti_slyp684,ti_slup430,martos2024boostdab,esteve2024}; BCDR $95\text{--}97{,}5\%$ \cite{barbero2017as400}; $\eta_{pol}=1{,}0$ fronteira $48\text{ V}$) \\
+Carga auxiliar ($P_{aux}$ / $Q_{aux}$) & $1.000{,}0$ / $903{,}2$ & W & Orçamento de subsistemas / premissa (OISL/aviônica $\approx 95\text{--}100\%$ calor; bombas MPFL $\approx 65\text{--}85\%$ \cite{wertz2011smad,gilmore2002handbook,ECSS_E_ST_31C_2008}) \\
+Célula BESS Saft VES~16 & $3{,}6$; $4{,}5$; $0{,}115$; $140$ & V; Ah; kg; Wh/kg & Fonte primária: Datasheet Saft VES~16 \cite{saft_ves16,chami2017ves16} \\
 Banco BESS ($19\text{P}108\text{S}$, $SoC$) & $2.052$ cél.; $236{,}0$; $[0{,}70,\; 0{,}95]$ & —; kg; — & Calculado (\texttt{modelo\_bess.py}); EOL $20\%$ (hip.) \\
 Eficiências BESS ($\eta_{ch}$, $\eta_{dis}$) & $0{,}995$; $0{,}97$ & — & Hipóteses de projeto \\
-Módulos IA (NVIDIA A100 SXM4) & $100 \times 400$; $624$ & W; TOPS & Fonte primária: Datasheet A100 \cite{nvidia_a100_datasheet} \\
-Curva DVFS $V(f)$ e fuga ($\beta_T$, $\alpha_{leak}$) & $[300,\; 1.410]$; $0{,}02$; $0{,}20$ & MHz; K$^{-1}$; — & Hipóteses de projeto calibradas em $400\text{ W}$ \\
+Módulos IA (NVIDIA A100 SXM4) & $100 \times 400$; $624$ & W; TOPS & Fontes primárias: Datasheet e Whitepaper A100 \cite{nvidia_a100_datasheet,nvidia_a100_whitepaper} \\
+Curva DVFS $V(f)$ e fuga ($\beta_T$, $\alpha_{leak}$) & $[300,\; 1.410]$; $0{,}02$; $0{,}20$ & MHz; K$^{-1}$; — & Hipóteses calibradas em $400\text{ W}$ (sensibilidade: \cite{nunezyanez2020parma,bhat2017tecs,zenodo2026dvfs_a100}) \\
 Planta térmica ($R_{int}$, $C_{mod}$, $C_{fluid}$) & $0{,}08$; $500$; $50.000$ & K/W; J/K; J/K & Hipóteses de projeto (\texttt{modelo\_termico.py}) \\
 Aleta Al 6061-T6 ($L$, $\delta$, $k$, $c_a$) & $0{,}075$; $2{,}0$; $167$; $4.860$ & m; mm; W/(m$\cdot$K); J/(m$^2\cdot$K) & Liga Al 6061-T6 ($\rho=2.700$, $c_p=900$); $L$ herdado \\
 Revestimento Z-93 EOL (30 anos LEO) & $\alpha_s = 0{,}36$; $\varepsilon = 0{,}90$ & — & Resumo oficial NASA NTRS \cite{hasegawa1992z93} \\
 Área de projeto do radiador ($A_{pl}$ / $A_{emit}$) & $49{,}90$ / $99{,}80$ & m$^2$ & Calculado para $38{,}18\text{ kW}$ ($T_j \le 80^\circ\text{C}$) \\
-Sensores ($T_{raiz}$ RTD; $T_j$ diodo) & $\sigma=0{,}05$ ($\pm 0{,}25$); $\sigma=0{,}5$ ($\pm 0{,}5$/$1{,}5$) & K & IEC 60751 Classe A / Hipóteses declaradas \\
+Sensores ($T_{raiz}$ RTD; $T_j$ diodo) & $\sigma=0{,}05$ ($\pm 0{,}25$); $\sigma=0{,}5$ ($\pm 0{,}5$/$1{,}5$) & K & IEC 60751 Classe A \cite{ti_sbaa275} / Hipóteses declaradas \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -56,7 +56,7 @@ Sensores ($T_{raiz}$ RTD; $T_j$ diodo) & $\sigma=0{,}05$ ($\pm 0{,}25$); $\sigma
 \subsection*{APÊNDICE B -- Catálogo de Módulos Auditados e Protocolo de Reprodutibilidade}
 \addcontentsline{toc}{subsection}{APÊNDICE B -- Catálogo de Módulos Auditados e Protocolo de Reprodutibilidade}
 
-A totalidade dos códigos-fonte, suítes de testes automatizados (\texttt{pytest}), checkpoints treinados, somas de verificação (\texttt{CHECKSUMS.txt}) e relatórios em JSON (UTF-8) encontra-se publicada sob licença livre no repositório oficial da dissertação (\url{https://github.com/dafnhe-thor-barros/mestrado}, pasta \texttt{simulacoes/v2\_auditado/}). A Tabela~\ref{tab:catalogo_modulos} sintetiza os módulos auditados e o placar de verificação local em Python 3.14 (NumPy, SciPy, Matplotlib e PyTorch 2.15 CPU).
+A totalidade dos códigos-fonte, suítes de testes automatizados (\texttt{pytest}, relatório salvo em \texttt{pytest.txt}), checkpoints treinados, somas de verificação (\texttt{CHECKSUMS.txt}) e relatórios em JSON (UTF-8) encontra-se publicada sob licença livre no repositório oficial da dissertação (\url{https://github.com/dafnhe-thor-barros/mestrado}, pasta \texttt{simulacoes/v2\_auditado/}). A Tabela~\ref{tab:catalogo_modulos} sintetiza os módulos auditados e o placar de verificação em servidor Linux (\texttt{Intel Core i5-8500T}, \texttt{Python 3.13.5}, NumPy, SciPy, Matplotlib e PyTorch 2.15 CPU).
 
 \begin{table}[htbp]
 \centering
@@ -78,9 +78,15 @@ modelo\_pinn.py & 14/14 & PINN v2 em PyTorch puro (\texttt{hard\_ic}, perdas em 
 auditoria\_marco4\_robusta.py & — & Auditoria independente em $500$ casos LHS, curva OOD, baselines RC2/RC3 e speedup \\
 contrato\_parametros.py & — & Contrato único \texttt{PROJETO\_1P0}, \texttt{plant\_fingerprint()} e verificação \texttt{SHA256} \\
 marco5\_tems.py & 14/14 & Malha fechada TEMS/DVFS (S0, S1, R, RC3, PINN, Oráculo), barreira OOD ($L_2$) e supervisor $SoC$ \\
-test\_correcoes\_auditoria.py & 11/11 & Auditoria de invariantes (\texttt{M5\_STRICT=1}, $c_a = 4.860$, \textit{t} pareado + Bonferroni, $L_2$) \\
+test\_correcoes\_auditoria.py & 12/12 & Auditoria de invariantes (\texttt{M5\_STRICT=1}, $c_a = 4.860$, \textit{t} pareado + Bonferroni, $L_2$, corte auxiliar) \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-\noindent\textbf{Total de verificações automatizadas:} mais de $120$ verificações unitárias, de convergência, de conservação de energia e de integridade criptográfica (\texttt{SHA256}), incluindo \texttt{73 passed, 1 skipped} na suíte integrada \texttt{pytest} sob \texttt{M5\_STRICT=1} em servidor Linux (\texttt{Python 3.13.5}, \texttt{PyTorch 2.15 CPU}). O checkpoint congelado da PINN para o Marco~5 (\texttt{v2c.pt}, treinado com $c_a = 4.860\text{ J/(m}^2\cdot\text{K)}$) possui \texttt{SHA256: 934DB51B4156BBBA410505F9C89056724ABB786DE9E234408DE8331048767C60} e hash de contrato \texttt{C7DD9D8159CE49ABAB9B692AE7EAB2FF5C9AA16001C91BE9C1F6ABB2D3BA4B0D}.
+\noindent\textbf{Total de verificações automatizadas:} mais de $150$ verificações unitárias, de convergência, de conservação de energia e de integridade criptográfica (\texttt{SHA256}), incluindo \texttt{74 passed, 1 skipped} em \texttt{test\_correcoes\_auditoria.py} (servidor Linux sob \texttt{M5\_STRICT=1} e \texttt{-W error::RuntimeWarning}) e \texttt{35 passed, 1 xfailed} em \texttt{test\_contrato\_parametros.py} (revisão do Módulo \#1, com \texttt{gerar\_checksums.py} para verificação de integridade). O protocolo experimental adota três faixas disjuntas de sementes (\texttt{500..999} para calibração de \texttt{R\_SINT}, \texttt{10..499} para desenvolvimento/iteração e \texttt{1000..1999} reservada como cofre confirmatório). O checkpoint congelado da PINN para o Marco~5 (\texttt{v2c.pt}, treinado com $c_a = 4.860\text{ J/(m}^2\cdot\text{K)}$) possui \texttt{SHA256: 934DB51B4156BBBA410505F9C89056724ABB786DE9E234408DE8331048767C60}. Sob o esquema \texttt{HASH\_SCHEMA = 2}, as impressões digitais vigentes do contrato \texttt{PROJETO\_1P0} são:
+\begin{itemize}[leftmargin=*,nosep]
+    \item \texttt{contract\_hash}: {\footnotesize\texttt{FA346C6ED74F92969AB7AD63E530906512389E5FA4091642505F69AFFB0656E1}}
+    \item \texttt{plant\_fingerprint}: {\footnotesize\texttt{3A4B013FEC539B08D056A5F32F0663900E3A87D628E28E7C3BAF022D4F40AB5D}}
+    \item \texttt{control\_fingerprint}: {\footnotesize\texttt{B3271E0EF557AF0B232785E43E8E0FB2E67D34F1FBA51F74262653AE1B8B7DC2}}
+    \item \texttt{numeric\_fingerprint}: {\footnotesize\texttt{24DA579BCE6BCD0A952D9BA70DFA641312C6472C9949BF69C88D9B4EFE63E186}}
+\end{itemize}

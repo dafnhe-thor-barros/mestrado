@@ -126,7 +126,9 @@ def test_p5_ressalva_de_periodicidade_e_pue_com_modulo():
 
 def test_grade_estendida_da_sintonia():
     sr = pytest.importorskip("sintonia_reativo")
-    assert sr.GRADE["kp"] == (2.0, 5.0, 20.0, 60.0, 120.0) and sr.GRADE["ki"] == (0.1, 0.5, 1.5, 3.0) and sr.GRADE["margem"] == (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0)
+    assert sr.GRADE["kp"] == (0.25, 0.5, 1.0, 2.0, 5.0, 20.0, 60.0, 120.0)
+    assert sr.GRADE["ki"] == (0.05, 0.1, 0.5, 1.5, 3.0)
+    assert sr.GRADE["margem"] == (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0)
     assert min(sr.GRADE["margem"]) == 0.0           # sem margens negativas (decisao do usuario)
 
 

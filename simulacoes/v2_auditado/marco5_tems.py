@@ -3,6 +3,20 @@ Controladores: S0 (40 kW continuo), S1 (estatico energeticamente viavel), R (PI 
 Planta "verdadeira" = Plant (modelo_termico.py, N = 40). O controlador so ve sensores (T_j, T_raiz) com ruido/vies do contrato.
 Requer: numpy, scipy (so RC3 Radau), modelo_termico.py e contrato_parametros.py na mesma pasta. torch + modelo_pinn.py SO para o preditor PINN.
 Uso:  python marco5_tems.py --scenarios nominal burst --ctrls S0 S1 R TEMS_RC3 --seeds 0 1 --sensor sem_calibracao --norb 3 --out saida.json
+
+REVISAO MODULO #10 (02/12/2026), decisoes do usuario. PRINCIPIO: os PADROES reproduzem os resultados anteriores (mesmas equacoes, mesmas sementes); o que e novo e opt-in
+ou entra em CHAVES NOVAS do JSON. Este arquivo era tratado como 'congelado'; as mudancas ficaram restritas ao que segue.
+ M-02  PINNPred.domain_distance usa mp.DOMINIOS[model.dominio] (caixa de treino do proprio checkpoint). Para a v2c.pt e identico a antes (mp.RNG_, mp.DJR).
+ M-03  margem do fallback: PADRAO inalterado (m_pred = max(m_pred, M_PRED_K_RC3); para o TEMS_PINN isso e a margem da PINN, 1,09 K, conservadora). O comentario antigo dizia
+       o contrario ('usa a margem do RC3'). Opcao --fallback-margem rc3 usa M_PRED_K_RC3 (0,33 K). Descontinuidade: no corte d = OOD_CORTES[1] a margem de m_pred cai de
+       M_PRED_K + M_OOD_MAX_K (4,09 K) para a do fallback (1,09 K no padrao; 0,33 K com rc3).
+ M-04  M_OOD_MAX_K e SOMADO a m_pred (rampa entre os dois cortes): em d = 0,35 a margem e M_PRED_K + M_OOD_MAX_K, nao M_OOD_MAX_K. O texto deve dizer 'acrescenta ate'.
+ M-01  RC3 do TEMS_RC3 = Euler implicito com passo ate 15 s; M_PRED_K_RC3 foi calibrado com Radau (auditoria). PADRAO inalterado; --rc3-metodo {euler,radau} e --rc3-dt SEGUNDOS
+       sao opcoes (valem para TEMS_RC3 e para o fallback do TEMS_PINN; --rc3-dt so para os preditores RC3). A recalibracao fica para o Gate Final.
+ M-07  --verificar-pinn: mp.load(ckpt, verificar=True) (planta, area e janela do checkpoint). Opt-in; verify_checkpoint (hash do arquivo) continua como antes.
+ JSON: chaves novas por linha (ood_dist_max, ood_dist_media, n_dec_ood_gt_015, n_dec_ood_gt_035, m_total_K_max, m_total_K_media) e, no payload, versao_tems e opcoes_tems.
+ verifica_consistencia_tems(contrato, mt, mp, cp): confere as constantes que este arquivo usa contra o contrato, modelo_termico e modelo_pinn (lista vazia = consistente).
+ NAO ALTERADO: M_PRED_K, M_PRED_K_RC3, OOD_CORTES, M_OOD_MAX_K, m_sensor (cobre so o vies do sensor, nao o ruido sigma = 0,5 K), env_q_abs (ambiente legado), q_rest_model.
 """
 import argparse
 import json
@@ -18,6 +32,7 @@ from contrato_parametros import (A_PL_PROJETO, PROJETO_1P0, LEGADO_2B_0P90, M_PR
 
 
 _TB = 1e-6   # tolerancia de fronteira de orbita [s]: os instantes da malha de eventos sao arredondados a 1e-6 s (run_closed_loop), entao a tolerancia tem de ser >= 5e-7
+VERSAO_TEMS = 2   # 1 = versao anterior ao Modulo #10; 2 = Modulo #10 (opcoes M-01/M-03/M-07, M-02 e chaves novas no JSON)
 
 
 def _now():
@@ -43,8 +58,9 @@ def ceil_div(a, b):
     return max(1, int(math.ceil(a / b - 1e-9)))
 
 
-def bisect_max(ok, lo, hi, n=7):
-    """Maior f em [lo, hi] com ok(f) verdadeiro, assumindo ok monotono decrescente em f e ok(lo) verdadeiro."""
+def bisect_max(ok, lo, hi, n=10):
+    """Maior f em [lo, hi] com ok(f) verdadeiro, assumindo ok monotono decrescente em f e ok(lo) verdadeiro.
+    AUDITORIA (M6): n=10 iteracoes -> resolucao (1410-300)/2^10 = 1.08 MHz (antes n=7 -> 8.67 MHz)."""
     if ok(hi):
         return hi
     for _ in range(n):
@@ -130,12 +146,16 @@ def bus_step(c, pv_out, p_ti, dt, E, ecap, floor):
     q_rest = c["q_aux"] * aux / c["p_aux"] + q_buck + q_bd + (q_bat if c["bat_losses_in_qrest"] else 0.0)
     resid = used_out - (q_buck + ti / chain + aux + q_bd + q_bat + chem_in - chem_out)
     return {"ti": ti, "E": E + (chem_in - chem_out) * dt / 3600.0, "q_rest": q_rest, "used_out": used_out,
-            "curtail": pv_out - used_out, "resid": resid}
+            "curtail": pv_out - used_out, "resid": resid,
+            "aux_demanded_W": c["p_aux"], "aux_served_W": aux, "aux_shed_W": max(0.0, c["p_aux"] - aux)}
 
 
-def q_rest_model(c, ecap, pv_on, p_ti):
-    """Modelo do controlador para o calor externo ao no: BESS suposto capaz de cobrir o balanco."""
-    return bus_step(c, c["p_pv"] if pv_on else 0.0, p_ti, 60.0, 0.825 * ecap, ecap, 0.0)["q_rest"]
+def q_rest_model(c, ecap, pv_on, p_ti, E=None, floor=None):
+    """Modelo do controlador para o calor externo ao no.
+    AUDITORIA (M8): propaga o estado real E do BESS e o piso soc_min quando fornecidos (fallback 0.825*ecap se E=None)."""
+    e_use = 0.825 * ecap if E is None else float(E)
+    fl_use = 0.0 if floor is None else float(floor)
+    return bus_step(c, c["p_pv"] if pv_on else 0.0, p_ti, 60.0, e_use, ecap, fl_use)["q_rest"]
 
 
 class Sensors:
@@ -188,10 +208,15 @@ class RC3(PredictorBase):
     """RC de 3 nos (juncao, coletor/raiz, aleta com temperatura MEDIA de perfil parabolico). Parametros = constantes diretas do Marco 3, sem ajuste.
     G_fin = ell k delta / (L/3). Tm = T_raiz - (2/3) Delta_ponta."""
 
-    def __init__(self, par, a_pl, method="euler"):
+    def __init__(self, par, a_pl, method="euler", dt_cap=None):
+        if method not in ("euler", "radau"):
+            raise ValueError("method deve ser 'euler' ou 'radau' (recebido %r)" % (method,))
+        if dt_cap is not None and not (isinstance(dt_cap, (int, float)) and not isinstance(dt_cap, bool) and math.isfinite(dt_cap) and dt_cap > 0.0):
+            raise ValueError("dt_cap deve ser numero finito > 0 (recebido %r)" % (dt_cap,))
         p = _merge(par)
         alpha, eps = optics(p)
         ell = a_pl / p["L"]
+        self.dt_cap = None if dt_cap is None else float(dt_cap)       # M-01 (opt-in): teto do passo do RC3 [s]; None = o passo que o controlador pedir (dt_pred = 15 s)
         self.method, self.name = method, "RC3_" + method
         self.n, self.kap, self.ts, self.a_pl = p["n_mod"], p["kappa_dab"], p["t_space"], a_pl
         self.cj, self.gj = p["n_mod"] * p["c_mod"], p["n_mod"] / p["r_int"]
@@ -228,9 +253,19 @@ class RC3(PredictorBase):
                 return x
         raise RuntimeError("RC3: Newton nao convergiu")
 
+    def estimate(self, *args, **kw):
+        """M-01: o estimador de Delta_ponta compara a janela do RC3 com as observacoes PELO INDICE (passo = duracao/n_obs, 5 s). O teto dt_cap (opt-in) mudaria o numero
+        de pontos da janela e desalinharia as duas series; por isso o teto fica desligado so durante a estimativa. Sem dt_cap nada muda."""
+        cap, self.dt_cap = self.dt_cap, None
+        try:
+            return super().estimate(*args, **kw)
+        finally:
+            self.dt_cap = cap
+
     def window(self, state, f, qa, qr, dur, dt_max):
         x0 = np.array(state, float)
-        n = ceil_div(dur, dt_max)
+        dt_use = dt_max if self.dt_cap is None else min(dt_max, self.dt_cap)      # M-01 (opt-in): sem dt_cap, dt_use = dt_max (padrao anterior)
+        n = ceil_div(dur, dt_use)
         if self.method == "radau":
             from scipy.integrate import solve_ivp
             sol = solve_ivp(lambda t, x: self._rhs(x, f, qa, qr)[0], (0.0, dur), x0, method="Radau",
@@ -291,13 +326,14 @@ class PINNPred(PredictorBase):
     Estado = (T_j, T_raiz, Delta_ponta)."""
     name = "PINN"
 
-    def __init__(self, ckpt, verify=True):
+    def __init__(self, ckpt, verify=True, verificar=False):
         import torch
         import modelo_pinn
         self.torch, self.mp = torch, modelo_pinn
         if verify:
             verify_checkpoint(ckpt)
-        self.model = self.mp.load(ckpt)
+        # M-07 (opt-in): verificar=True confere planta_sha256, a_pl e w_s do checkpoint (modelo_pinn.load revisado no Modulo #8). Padrao: load(ckpt) como antes.
+        self.model = self.mp.load(ckpt, verificar=True) if verificar else self.mp.load(ckpt)
         self.W = self.mp.W_S
 
     def init_state(self, tj, tr, dtip, y):
@@ -326,8 +362,12 @@ class PINNPred(PredictorBase):
         """Distancia euclidiana (L2) normalizada a caixa de treino da v2 — alinhada exatamente com auditoria_marco4_robusta.box_distance_v2."""
         f, qa, qr, tj0, tr0, dtip = case
         mp = self.mp
+        # M-02: caixa de treino do PROPRIO checkpoint (model.dominio). Para a v2c.pt, DOMINIOS["v2c"] aponta para os mesmos RNG_ e DJR de antes: resultado identico.
+        doms = getattr(mp, "DOMINIOS", None)
+        dom = doms[getattr(self.model, "dominio", "v2c")] if doms else {"RNG_": mp.RNG_, "DJR": mp.DJR}
+        rng_, djr = dom["RNG_"], dom["DJR"]
         ex = [max(0.0, lo - v, v - hi) / (hi - lo) for v, (lo, hi) in
-              ((f, mp.RNG_["f"]), (qa, mp.RNG_["q_abs"]), (qr, mp.RNG_["q_rest"]), (tr0, mp.RNG_["tr0"]), (dtip, mp.RNG_["dtip"]), (tj0 - tr0, mp.DJR))]
+              ((f, rng_["f"]), (qa, rng_["q_abs"]), (qr, rng_["q_rest"]), (tr0, rng_["tr0"]), (dtip, rng_["dtip"]), (tj0 - tr0, djr))]
         return float(math.sqrt(sum(e * e for e in ex)))
 
 
@@ -356,6 +396,10 @@ class Controller:
         self.infeasible_diag = []
         self.n_dec = self.n_infeasible = self.n_fallback = 0
         self.decision_ms = []
+        self.fb_margem = cfg.get("fb_margem", "pinn")      # M-03 (opt-in): 'pinn' (padrao, = comportamento anterior) | 'rc3'
+        if self.fb_margem not in ("pinn", "rc3"):
+            raise ValueError("fb_margem deve ser 'pinn' ou 'rc3' (recebido %r)" % (self.fb_margem,))
+        self.ood_d, self.m_tot_hist = [], []               # registro por decisao do TEMS (distancia OOD e margem total aplicada)
 
     def push(self, t, tj, tr):
         self.win.append((t, tj, tr))
@@ -402,7 +446,7 @@ class Controller:
         self.decision_ms.append((_now() - t0) * 1e3)
         return f
 
-    def estimate_now(self, pr, t):
+    def estimate_now(self, pr, t, E=None):
         c = self.c
         if pr.uses_truth or self.f_prev_applied is None or len(self.win) < 3:
             return self.dtip
@@ -412,23 +456,30 @@ class Controller:
         obs = {"t": np.array([s[0] - t0w for s in self.win]), "tj": np.array([s[1] for s in self.win]), "tr": np.array([s[2] for s in self.win])}
         tm = 0.5 * (t0w + t)
         qa = env_q_abs(tm, self.p)
-        qr = q_rest_model(c, self.ecap, not env_eclipse(tm, self.p), c["n_mod"] * ia_p(self.f_prev_applied, tj0 - T0K)[0])
+        qr = q_rest_model(c, self.ecap, not env_eclipse(tm, self.p), c["n_mod"] * ia_p(self.f_prev_applied, tj0 - T0K)[0], E=E, floor=c["soc_min"])
         d0 = pr.estimate(obs, self.f_prev_applied, qa, qr, tj0, tr0, self.sj, self.sr)
         w = pr.window(pr.init_state(tj0, tr0, d0, None), self.f_prev_applied, qa, qr, t - t0w, (t - t0w) / (len(obs["t"]) - 1))
         self.dtip = float(min(max(pr.dtip_of(w["end"]), DTIP_RANGE[0]), DTIP_RANGE[1]))
         return self.dtip
 
-    def horizon(self, pr, state, t0, f1, f2, tj_c):
+    def horizon(self, pr, state, t0, f1, f2, tj_c, E=None):
         c, p, W = self.c, self.p, self.W
         d1 = min(self.dtc, W)
         cuts = sorted(set([t0, t0 + W, t0 + d1] + orbit_break_times(p, t0, t0 + W)))
         peak, tjn = float(state[0]), None
+        e_cur = E
         for a, b in zip(cuts[:-1], cuts[1:]):
             if b - a < 1e-6:
                 continue
             f = f1 if a < t0 + d1 - 1e-6 else f2
             tm = 0.5 * (a + b)
-            qr = q_rest_model(c, self.ecap, not env_eclipse(tm, p), c["n_mod"] * ia_p(f, tj_c)[0])
+            pv_on = not env_eclipse(tm, p)
+            p_ti = c["n_mod"] * ia_p(f, tj_c)[0]
+            if e_cur is not None:
+                bs = bus_step(c, c["p_pv"] if pv_on else 0.0, p_ti, b - a, e_cur, self.ecap, c["soc_min"])
+                qr, e_cur = bs["q_rest"], bs["E"]
+            else:
+                qr = q_rest_model(c, self.ecap, pv_on, p_ti)
             w = pr.window(state, f, env_q_abs(tm, p), qr, b - a, self.dt_pred)
             peak = max(peak, float(np.max(w["tj"])))
             state = w["end"]
@@ -441,26 +492,30 @@ class Controller:
         f_lo, tj_c = c["f_min"], tj_k - T0K
         if f_hi <= f_lo + 1e-9:
             return f_lo
-        dtip = self.estimate_now(pr, t)
+        dtip = self.estimate_now(pr, t, E=E)
         tm = t + 0.5 * self.dtc
         qa = env_q_abs(tm, self.p)
-        qr = q_rest_model(c, self.ecap, not env_eclipse(tm, self.p), c["n_mod"] * ia_p(f_hi, tj_c)[0])
+        qr = q_rest_model(c, self.ecap, not env_eclipse(tm, self.p), c["n_mod"] * ia_p(f_hi, tj_c)[0], E=E, floor=c["soc_min"])
         d = pr.domain_distance((f_hi, qa, qr, tj_k, tr_k, dtip))
+        self.ood_d.append(float(d))                    # registro (chave nova no JSON): distancia a caixa de treino em cada decisao
         m_pred = self.m_pred
         if d > OOD_CORTES[1] and self.fb is not None:
             pr = self.fb
             self.n_fallback += 1
-            dtip = self.estimate_now(pr, t)
+            dtip = self.estimate_now(pr, t, E=E)
             if M_PRED_K_RC3 is not None:
-                m_pred = max(m_pred, M_PRED_K_RC3)     # o fallback e o RC3: usa a margem do RC3, nao a do PINN
+                # M-03. PADRAO (fb_margem='pinn'): m_pred = max(m_pred, M_PRED_K_RC3). Para o TEMS_PINN isso e a margem da PINN (1,09 K), conservadora;
+                # o comentario anterior dizia 'usa a margem do RC3', o que o codigo NAO faz. Opt-in (fb_margem='rc3'): usa M_PRED_K_RC3 (0,33 K).
+                m_pred = M_PRED_K_RC3 if self.fb_margem == "rc3" else max(m_pred, M_PRED_K_RC3)
         elif d > OOD_CORTES[0]:
-            m_pred += M_OOD_MAX_K * min(1.0, (d - OOD_CORTES[0]) / (OOD_CORTES[1] - OOD_CORTES[0]))
+            m_pred += M_OOD_MAX_K * min(1.0, (d - OOD_CORTES[0]) / (OOD_CORTES[1] - OOD_CORTES[0]))   # M-04: SOMA ate M_OOD_MAX_K (em d = 0,35: M_PRED_K + M_OOD_MAX_K)
         state = pr.init_state(tj_k, tr_k, dtip, y_true)
         m_tot = self.m_total if self.m_total is not None else m_pred + self.m_sensor
+        self.m_tot_hist.append(float(m_tot))
         limit = T0K + c["tj_lim_c"] - m_tot
 
         def hp(f1, f2):
-            return self.horizon(pr, state, t, f1, f2, tj_c)
+            return self.horizon(pr, state, t, f1, f2, tj_c, E=E)
         pk_lo = hp(f_lo, f_lo)[0]
         if pk_lo > limit:
             self.n_infeasible += 1
@@ -518,7 +573,7 @@ def run_closed_loop(cfg):
     ev = [0.0, t_end] + [x for x in np.arange(0.0, t_end, dtc)] + [b for b in orbit_breaks(p_true, int(t_end / T) + 2) if b < t_end] + [x for x in cfg.get("event_times", ()) if 0.0 < x < t_end]
     ev = sorted(set(round(float(x), 6) for x in ev))
     ctrl.push(0.0, *sens.read(y[0], y[1]))
-    rec = {k: [] for k in ("t", "h", "tj", "tr", "tt", "soc", "f", "p_ti", "pv_used", "shed")}
+    rec = {k: [] for k in ("t", "h", "tj", "tr", "tt", "soc", "f", "p_ti", "pv_used", "shed", "aux_shed")}
     f_cmd, max_res, sum_abs, steps = c["f_max"], 0.0, 0.0, 0
     bres = 0.0
     for a, b in zip(ev[:-1], ev[1:]):
@@ -544,7 +599,7 @@ def run_closed_loop(cfg):
             max_res, sum_abs, steps = max(max_res, abs(res)), sum_abs + fabs, steps + 1
             ctrl.push(tb, *sens.read(y[0], y[1]))
             for k, v in (("t", tb), ("h", h), ("tj", y[0]), ("tr", y[1]), ("tt", y[-1]), ("soc", E / ecap), ("f", f_eff), ("p_ti", bs["ti"]),
-                         ("pv_used", bs["used_out"]), ("shed", max(0.0, p_req - bs["ti"]))):
+                         ("pv_used", bs["used_out"]), ("shed", max(0.0, p_req - bs["ti"])), ("aux_shed", bs["aux_shed_W"])):
                 rec[k].append(float(v))
     out = summarize(c, rec, ecap, T, t_end, ctrl, soc0, max_res, sum_abs / max(steps, 1))
     out["n_cells"], out["ecap_Wh"], out["bus_resid_W"] = s_bess["n_cells"], ecap, bres
@@ -584,6 +639,7 @@ def summarize(c, rec, ecap, T, t_end, ctrl, soc0, max_res, mean_flow):
             "viol_int_Ks": float(np.sum(np.maximum(tj - lim, 0.0) * h)),
             "soc_min": float(soc.min()), "soc_max": float(soc.max()), "soc_min_last": float(soc[last].min()),
             "t_soc_below_min_s": float(np.sum(h[soc < c["soc_min"] - 1e-6])), "shed_Wh": float(np.sum(np.array(rec["shed"]) * h) / 3600.0),
+            "aux_shed_Wh": float(np.sum(np.array(rec.get("aux_shed", 0.0)) * h) / 3600.0),
             "tops_frac_mean": float(np.sum(f * h) / np.sum(h) / c["f_max"]), "tops_frac_last": float(np.sum(f[last] * h[last]) / np.sum(h[last]) / c["f_max"]),
             "pue_last": (pv_wh / ti_wh) if ti_wh > 0 else None, "dE_bess_last_Wh": de, "pue_periodico": bool(ti_wh > 0 and abs(de) / ti_wh < 1e-3),   # mesma definicao de LIM_PUE (|dE|/E_TI), antes era |dE|/ecap
             "energy_resid_rel": float(max_res / max(mean_flow, 1e-300)), "pred_err_rms_K": (float(np.sqrt(np.mean(pe ** 2))) if pe is not None else None), "pred_err_max_K": (float(np.max(np.abs(pe))) if pe is not None else None),
@@ -594,21 +650,27 @@ def summarize(c, rec, ecap, T, t_end, ctrl, soc0, max_res, mean_flow):
             "n_dec": ctrl.n_dec, "n_infeasible": ctrl.n_infeasible, "n_fallback": ctrl.n_fallback,
             "decision_ms_mean": float(np.mean(ctrl.decision_ms)) if ctrl.decision_ms else 0.0,
             "decision_ms_p99": float(np.percentile(ctrl.decision_ms, 99)) if ctrl.decision_ms else 0.0,
-            "f_min_MHz": float(f.min()), "f_max_MHz": float(f.max())}
+            "f_min_MHz": float(f.min()), "f_max_MHz": float(f.max()),
+            # chaves NOVAS (Modulo #10): distancia a caixa de treino e margem total aplicada em cada decisao do TEMS (None se o controlador nao decide por margem)
+            "ood_dist_max": (float(max(ctrl.ood_d)) if ctrl.ood_d else None), "ood_dist_media": (float(np.mean(ctrl.ood_d)) if ctrl.ood_d else None),
+            "n_dec_ood_gt_015": (int(sum(1 for x in ctrl.ood_d if x > OOD_CORTES[0])) if ctrl.ood_d else None),
+            "n_dec_ood_gt_035": (int(sum(1 for x in ctrl.ood_d if x > OOD_CORTES[1])) if ctrl.ood_d else None),
+            "m_total_K_max": (float(max(ctrl.m_tot_hist)) if ctrl.m_tot_hist else None), "m_total_K_media": (float(np.mean(ctrl.m_tot_hist)) if ctrl.m_tot_hist else None)}
 
 
-def make_pred(kind, c, extra_true, a_pl, ckpt=None):
+def make_pred(kind, c, extra_true, a_pl, ckpt=None, rc3_metodo=None, rc3_dt=None, verificar=False):
+    """rc3_metodo / rc3_dt (M-01, opt-in): valem para kind 'RC3' (Euler por padrao); 'RC3R' continua Radau. verificar (M-07, opt-in): PINN com load(verificar=True)."""
     par_nom, par_true = plant_par(c), plant_par(c, extra_true)
     if kind == "RC3":
-        return RC3(par_nom, a_pl, "euler")
+        return RC3(par_nom, a_pl, rc3_metodo or "euler", rc3_dt)
     if kind == "RC3R":
-        return RC3(par_nom, a_pl, "radau")
+        return RC3(par_nom, a_pl, "radau", rc3_dt)
     if kind == "SOLVER":
         return SolverPred(par_true, a_pl)
     if kind == "PINN":
         if ckpt is None:
             raise ValueError("preditor PINN exige --ckpt (checkpoint com hash travado no contrato)")
-        return PINNPred(ckpt)
+        return PINNPred(ckpt, verificar=verificar)
     raise ValueError("preditor desconhecido: %s" % kind)
 
 
@@ -646,19 +708,23 @@ def scenario_cfg(nome, seed, c, n_orb, sensor="ideal", burst_per_orbit=4, **sens
     return cfg
 
 
-def run_scenario(nome, ctrl_label, seed, c=PROJETO_1P0, n_orb=3, sensor="ideal", ckpt=None, m_total=None, blocks_boost=False, cfg_over=None, burst_per_orbit=4, series=False, **sens_over):
-    """cfg_over: sobrescreve chaves do cfg (ex.: {"r_kp":..., "r_ki":..., "r_margin":...} para o reativo)."""
+def run_scenario(nome, ctrl_label, seed, c=PROJETO_1P0, n_orb=3, sensor="ideal", ckpt=None, m_total=None, blocks_boost=False, cfg_over=None, burst_per_orbit=4, series=False,
+                 fb_margem="pinn", rc3_metodo=None, rc3_dt=None, verificar_pinn=False, **sens_over):
+    """cfg_over: sobrescreve chaves do cfg (ex.: {"r_kp":..., "r_ki":..., "r_margin":...} para o reativo).
+    Opcoes do Modulo #10 (todas opt-in; o padrao reproduz o comportamento anterior): fb_margem ('pinn'|'rc3', M-03), rc3_metodo ('euler'|'radau') e rc3_dt (passo maximo do RC3 em s, M-01),
+    verificar_pinn (load(verificar=True), M-07)."""
     cfg = scenario_cfg(nome, seed, c, n_orb, sensor, burst_per_orbit=burst_per_orbit, **sens_over)
     if series:
         cfg["series"] = True
     kind, pk = CONTROLADORES[ctrl_label]
     cfg["ctrl"], cfg["boost"], cfg["m_total"] = kind, blocks_boost, m_total
+    cfg["fb_margem"] = fb_margem
     if cfg_over:
         cfg.update(cfg_over)
     if pk:
-        cfg["pred"] = make_pred(pk, c, cfg.get("plant_par") if pk == "SOLVER" else None, cfg.get("a_pl", A_PL_PROJETO), ckpt)
+        cfg["pred"] = make_pred(pk, c, cfg.get("plant_par") if pk == "SOLVER" else None, cfg.get("a_pl", A_PL_PROJETO), ckpt, rc3_metodo, rc3_dt, verificar_pinn)
         if pk == "PINN":
-            cfg["fallback"] = make_pred("RC3", c, None, A_PL_PROJETO)
+            cfg["fallback"] = make_pred("RC3", c, None, A_PL_PROJETO, None, rc3_metodo, rc3_dt)
     return run_closed_loop(cfg)
 
 
@@ -696,6 +762,61 @@ def valida_sintonia(t, path, seeds_teste, sensor, quant="none"):
     return {"r_kp": s["kp"], "r_ki": s["ki"], "r_margin": s["margem"]}
 
 
+def verifica_consistencia_tems(contrato=None, mt=None, mp=None, cp=None, rtol=1e-12):
+    """Confere as constantes que este controlador usa contra o contrato, modelo_termico, modelo_pinn e contrato_parametros. Lista vazia = consistente.
+    contrato: dict (ex.: PROJETO_1P0); mt/mp/cp: modulos (ou objetos com os mesmos atributos). Cada argumento None pula a sua parte."""
+    div = []
+
+    def cmp(nome, a, b, onde):
+        if not math.isclose(float(a), float(b), rel_tol=rtol, abs_tol=0.0):
+            div.append("%s: marco5_tems=%r != %s=%r" % (nome, a, onde, b))
+    chaves = ("n_mod", "eta_dab", "eta_pol", "eta_buck", "eta_bd", "p_aux", "eta_ch", "eta_dis", "fade", "n_ser", "e_cell", "soc_min", "soc_max", "p_pv", "q_aux",
+              "bat_losses_in_qrest", "dt_ctrl", "dt_sim", "w_s", "f_min", "f_max", "tj_lim_c")
+    if contrato is not None:
+        faltam = [k for k in chaves if k not in contrato]
+        if faltam:
+            div.append("contrato sem as chaves usadas pelo controlador: %s" % faltam)
+        else:
+            if abs(contrato["dt_ctrl"] / contrato["dt_sim"] - round(contrato["dt_ctrl"] / contrato["dt_sim"])) > 1e-9:
+                div.append("dt_ctrl=%r nao e multiplo de dt_sim=%r" % (contrato["dt_ctrl"], contrato["dt_sim"]))
+            if abs(contrato["w_s"] / contrato["dt_ctrl"] - round(contrato["w_s"] / contrato["dt_ctrl"])) > 1e-9:
+                div.append("w_s=%r nao e multiplo de dt_ctrl=%r" % (contrato["w_s"], contrato["dt_ctrl"]))
+            if mt is not None:
+                par = plant_par(contrato)
+                pm = getattr(mt, "PAR", None)
+                if pm is None:
+                    div.append("modelo_termico.PAR ausente")
+                else:
+                    cmp("kappa_dab(contrato)", par["kappa_dab"], pm["kappa_dab"], "modelo_termico.PAR['kappa_dab']")   # so vale com eta_pol = 1
+                    cmp("n_mod", contrato["n_mod"], pm["n_mod"], "modelo_termico.PAR")
+                ia = getattr(mt, "IA", None)
+                if ia is None:
+                    div.append("modelo_termico.IA ausente")
+                else:
+                    cmp("f_min", contrato["f_min"], ia["f_min"], "modelo_termico.IA")
+                    cmp("f_max", contrato["f_max"], ia["f_nom"], "modelo_termico.IA")
+    if not (OOD_CORTES[0] < OOD_CORTES[1]):
+        div.append("OOD_CORTES deve ser crescente: %r" % (tuple(OOD_CORTES),))
+    if not (M_PRED_K > 0.0 and M_OOD_MAX_K >= 0.0 and (M_PRED_K_RC3 is None or M_PRED_K_RC3 > 0.0)):
+        div.append("margens invalidas: M_PRED_K=%r, M_PRED_K_RC3=%r, M_OOD_MAX_K=%r" % (M_PRED_K, M_PRED_K_RC3, M_OOD_MAX_K))
+    if mp is not None:
+        cmp("A_PL_PROJETO", A_PL_PROJETO, getattr(mp, "A_PL", float("nan")), "modelo_pinn.A_PL")
+        if contrato is not None and "w_s" in contrato:
+            cmp("w_s", contrato["w_s"], getattr(mp, "W_S", float("nan")), "modelo_pinn.W_S")
+        doms = getattr(mp, "DOMINIOS", None)
+        if doms is None or "v2c" not in doms:
+            div.append("modelo_pinn.DOMINIOS['v2c'] ausente (PINNPred.domain_distance exige o dominio do checkpoint)")
+    if cp is not None:
+        for nome, mine in (("M_PRED_K", M_PRED_K), ("M_PRED_K_RC3", M_PRED_K_RC3), ("M_OOD_MAX_K", M_OOD_MAX_K), ("DTIP_PRIOR", DTIP_PRIOR), ("A_PL_PROJETO", A_PL_PROJETO)):
+            if not hasattr(cp, nome):
+                div.append("contrato_parametros.%s ausente" % nome)
+            elif mine is not None:
+                cmp(nome, mine, getattr(cp, nome), "contrato_parametros")
+        if hasattr(cp, "OOD_CORTES") and tuple(cp.OOD_CORTES) != tuple(OOD_CORTES):
+            div.append("OOD_CORTES: marco5_tems=%r != contrato_parametros=%r" % (tuple(OOD_CORTES), tuple(cp.OOD_CORTES)))
+    return div
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Marco 5: malha fechada TEMS (DVFS-only)")
     ap.add_argument("--scenarios", nargs="+", default=["nominal"])
@@ -710,8 +831,16 @@ def main(argv=None):
     ap.add_argument("--dt_ctrl", type=float, default=60.0, choices=[60.0, 300.0], help="periodo de decisao [s]; 300 e uma VARIANTE do contrato (hash diferente)")
     ap.add_argument("--burst_per_orbit", type=int, default=4, help="rajadas de 300 s por orbita no cenario burst")
     ap.add_argument("--save_traces", default=None, help="JSON com as series da ULTIMA orbita (t_s, tj_C, tr_C, f_MHz, soc)")
+    ap.add_argument("--fallback-margem", dest="fb_margem", choices=("pinn", "rc3"), default="pinn",
+                    help="M-03: margem de m_pred quando o TEMS_PINN cai no fallback RC3: 'pinn' (padrao, conservador: max(m_pred, M_PRED_K_RC3)) ou 'rc3' (M_PRED_K_RC3)")
+    ap.add_argument("--rc3-metodo", dest="rc3_metodo", choices=("euler", "radau"), default=None,
+                    help="M-01: metodo do RC3 do TEMS_RC3 e do fallback do TEMS_PINN (padrao: euler; o controlador TEMS_RC3R continua radau)")
+    ap.add_argument("--rc3-dt", dest="rc3_dt", type=float, default=None, help="M-01: passo maximo do RC3 em segundos (padrao: o dt_pred do controlador, 15 s)")
+    ap.add_argument("--verificar-pinn", dest="verificar_pinn", action="store_true", help="M-07: carrega a PINN com load(verificar=True) (planta, area e janela do checkpoint)")
     ap.add_argument("--out", default=None)
     a = ap.parse_args(argv)
+    if a.rc3_dt is not None and not (math.isfinite(a.rc3_dt) and a.rc3_dt > 0.0):
+        raise SystemExit("--rc3-dt deve ser finito e > 0")
     c_run = PROJETO_1P0 if a.dt_ctrl == 60.0 else dict(PROJETO_1P0, nome="PROJETO_1P0_dt%d" % int(a.dt_ctrl), dt_ctrl=a.dt_ctrl)
     if "R_SINT" in a.ctrls and a.dt_ctrl != 60.0:
         raise SystemExit("R_SINT so tem sintonia para dt_ctrl = 60 s")
@@ -726,11 +855,13 @@ def main(argv=None):
         for ct in a.ctrls:
             for sd in a.seeds:
                 r = run_scenario(sc, ct, sd, c=c_run, n_orb=a.norb, sensor=a.sensor, ckpt=a.ckpt, m_total=a.mtotal, cfg_over=over if ct == "R_SINT" else None,
-                                 burst_per_orbit=a.burst_per_orbit, series=bool(a.save_traces), **qkw)
+                                 burst_per_orbit=a.burst_per_orbit, series=bool(a.save_traces), fb_margem=a.fb_margem, rc3_metodo=a.rc3_metodo, rc3_dt=a.rc3_dt,
+                                 verificar_pinn=a.verificar_pinn, **qkw)
                 if a.save_traces:
                     traces.append(dict(cenario=sc, ctrl=ct, seed=sd, sensor=a.sensor, quant=a.quant, **ultima_orbita(r.pop("series"), a.norb * T_ORB)))
                 res.append(dict(cenario=sc, ctrl=ct, seed=sd, sensor=a.sensor, quant=a.quant, mtotal=a.mtotal, dt_ctrl=a.dt_ctrl, burst_per_orbit=a.burst_per_orbit, **r))
-    payload = {"contrato": c_run["nome"], "contrato_sha256": contract_hash(c_run),
+    payload = {"contrato": c_run["nome"], "contrato_sha256": contract_hash(c_run), "versao_tems": VERSAO_TEMS,
+               "opcoes_tems": {"fallback_margem": a.fb_margem, "rc3_metodo": a.rc3_metodo or "padrao(euler)", "rc3_dt_s": a.rc3_dt, "verificar_pinn": bool(a.verificar_pinn)},
                "ckpt_sha256": sha256_file(a.ckpt) if a.ckpt else None,
                "rtune_sha256": sha256_file(a.rtune) if a.rtune else None, "rtune_usado": over, "resultados": res}
     txt = json.dumps(_r(payload), ensure_ascii=False)

@@ -36,19 +36,33 @@
 }
 
 % ==============================================================================
-% 5. TIPOGRAFIA, ESPAÇAMENTO E CONTROLE DE MARGEM
+% 5. TIPOGRAFIA, ESPAÇAMENTO E CONTROLE DE MARGEM (PADRÃO PROPECAUT/IFES)
 % ==============================================================================
 \RequirePackage{indentfirst}
 \RequirePackage{setspace}
 \RequirePackage{microtype}
 \setstretch{1.5}
-\setlength{\parindent}{1.25cm}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
 \sloppy
 
 % Flexibilização de quebra de parágrafo para eliminar "Overfull \hbox"
 \emergencystretch=2.5em
 \hfuzz=1.5pt
 \vfuzz=1.5pt
+
+% ==============================================================================
+% 5B. CABEÇALHO E NUMERAÇÃO DE PÁGINAS (ABNT NBR 14724 / IFES)
+% ==============================================================================
+\RequirePackage{fancyhdr}
+\fancypagestyle{ifes}{%
+    \fancyhf{}%
+    \fancyhead[R]{\fontsize{10}{12}\selectfont\thepage}%
+    \renewcommand{\headrulewidth}{0pt}%
+    \renewcommand{\footrulewidth}{0pt}%
+}
+\setlength{\headheight}{15pt}
+\setlength{\headsep}{12pt}
 
 % ==============================================================================
 % 6. TABELAS AVANÇADAS E LEGENDAS
@@ -71,17 +85,54 @@
 \RequirePackage{enumitem}
 
 % ==============================================================================
-% 8. FORMATAÇÃO DE SEÇÕES E TÍTULOS
+% 8. FORMATAÇÃO DE SEÇÕES, TÍTULOS E SUMÁRIO (ABNT NBR 6024 / 6027 / IFES)
 % ==============================================================================
 \RequirePackage{titlesec}
 \titleformat{\section}{\bfseries\normalsize\uppercase}{\thesection}{1em}{}
-\titleformat{\subsection}{\bfseries\normalsize}{\thesubsection}{1em}{}
+\titleformat{\subsection}{\normalfont\normalsize\uppercase}{\thesubsection}{1em}{}
 \titleformat{\subsubsection}{\bfseries\normalsize}{\thesubsubsection}{1em}{}
+
+% Sumário e Listas no padrão oficial ProPECAut/IFES (sem recuos; negrito níveis 1 e 3)
+\RequirePackage[titles]{tocloft}
+\renewcommand{\cftdotsep}{2.5}
+\renewcommand{\cftsecleader}{\cftdotfill{\cftdotsep}}
+\renewcommand{\cftsubsecleader}{\cftdotfill{\cftdotsep}}
+\renewcommand{\cftsubsubsecleader}{\cftdotfill{\cftdotsep}}
+
+% Alinhamento sem recuos para todos os níveis
+\setlength{\cftsecindent}{0pt}
+\setlength{\cftsubsecindent}{0pt}
+\setlength{\cftsubsubsecindent}{0pt}
+\setlength{\cftsecnumwidth}{1.5cm}
+\setlength{\cftsubsecnumwidth}{1.5cm}
+\setlength{\cftsubsubsecnumwidth}{1.5cm}
+
+% Fontes no Sumário: Nível 1 negrito; Nível 2 normal; Nível 3 negrito
+\renewcommand{\cftsecfont}{\bfseries}
+\renewcommand{\cftsecpagefont}{\bfseries}
+\renewcommand{\cftsubsecfont}{\normalfont}
+\renewcommand{\cftsubsecpagefont}{\normalfont}
+\renewcommand{\cftsubsubsecfont}{\bfseries}
+\renewcommand{\cftsubsubsecpagefont}{\bfseries}
+
+% Espaçamento vertical limpo no Sumário
+\setlength{\cftbeforesecskip}{4pt}
+\setlength{\cftbeforesubsecskip}{1pt}
+\setlength{\cftbeforesubsubsecskip}{1pt}
+
+% Listas de Figuras e Tabelas no padrão IFES (sem recuo, prefixo + travessão)
+\setlength{\cftfigindent}{0pt}
+\setlength{\cfttabindent}{0pt}
+\renewcommand{\cftfigpresnum}{Figura }
+\renewcommand{\cftfigaftersnum}{ -- }
+\setlength{\cftfignumwidth}{2.2cm}
+\renewcommand{\cfttabpresnum}{Tabela }
+\renewcommand{\cfttabaftersnum}{ -- }
+\setlength{\cfttabnumwidth}{2.2cm}
 
 % ==============================================================================
 % 9. REFERÊNCIAS, LINKS E QUEBRAS DE URL
 % ==============================================================================
-\RequirePackage{cite}
 \RequirePackage{url}
 % Permite quebra de URLs em caracteres comuns evitando estouro de margem
 \def\UrlBreaks{\do\/\do-\do_\do.\do=}
@@ -92,10 +143,15 @@
     linkcolor=black,
     citecolor=black,
     urlcolor=blue,
+    linktoc=all,
     pdfborder={0 0 0},
     breaklinks=true
 }
 \urlstyle{same}
+\RequirePackage[alf,abnt-emphasize=bf,abnt-etal-list=3]{abntex2cite}
+% NBR 10520:2023: citações entre parênteses em letras maiúsculas e minúsculas (Autor, ano)
+\let\orig@abntrefinfo\abntrefinfo
+\renewcommand{\abntrefinfo}[3]{\orig@abntrefinfo{#1}{#1}{#3}}
 
 % ==============================================================================
 % 10. LISTAGENS DE CÓDIGO-FONTE (MATLAB / PYTHON)

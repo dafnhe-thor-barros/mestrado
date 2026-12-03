@@ -112,3 +112,24 @@ def test_ood_margem_saturada():
     d = 5.0
     extra = c.M_OOD_MAX_K * min(1.0, (d - c.OOD_CORTES[0]) / (c.OOD_CORTES[1] - c.OOD_CORTES[0]))
     assert extra == c.M_OOD_MAX_K
+
+
+def test_etapa5_aux_shed_wh_contabilizado():
+    import marco5_tems as m5
+    c = dict(cp.PROJETO_1P0)
+    ecap = 2200.0
+    # Eclipse total (pv_out=0) com BESS exatamente no piso soc_min -> carga auxiliar deve sofrer corte contabilizado
+    out = m5.bus_step(c, 0.0, 200.0, 60.0, c["soc_min"] * ecap, ecap, c["soc_min"])
+    assert out["aux_demanded_W"] == pytest.approx(c["p_aux"])
+    assert out["aux_served_W"] == pytest.approx(0.0)
+    assert out["aux_shed_W"] == pytest.approx(c["p_aux"])
+    assert abs(out["resid"]) < 1e-9
+    # Com solar suficiente, nao ha corte auxiliar
+    out_sun = m5.bus_step(c, c["p_pv"], 200.0, 60.0, 0.8 * ecap, ecap, c["soc_min"])
+    assert out_sun["aux_shed_W"] == pytest.approx(0.0)
+    assert out_sun["aux_served_W"] == pytest.approx(c["p_aux"])
+    # P3 no veredito reporta aux_shed_Wh_max corretamente
+    linhas = [_linha(ctrl, "nominal", "nominal", s, 78.0) for ctrl in ("TEMS_RC3", "TEMS_PINN", "R_SINT") for s in range(10, 12)]
+    linhas[0]["aux_shed_Wh"] = 1.25
+    v = rc.calcula_veredito(linhas)
+    assert v["P3"]["aux_shed_Wh_max"] == pytest.approx(1.25)

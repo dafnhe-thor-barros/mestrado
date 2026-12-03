@@ -78,13 +78,13 @@ def main():
         "Teto de Frequência $f_{hi}$\n$\\min(f_{max},\\; f_{dem},\\; f_{cap})$",
         fc="#fff3e0", ec="#c77d20")
     box(ax, 0.33, 0.12, 0.23, 0.24,
-        "Otimizador por Bisseção\n7 iterações ($\\approx 9$ MHz)\n$\\max f \\in [300, f_{hi}]$ t.q.\n$\\max \\hat{T}_j \\leq 80^\\circ\\mathrm{C} - m_T$",
+        "Otimizador por Bisseção\n10 iterações (1,08 MHz)\n$\\max f \\in [300, f_{hi}]$ t.q.\n$\\max \\hat{T}_j \\leq 80^\\circ\\mathrm{C} - m_T$",
         fc="#fff3e0", ec="#b25900")
     box(ax, 0.61, 0.25, 0.17, 0.16,
-        "Preditor PINN (v2c)\nMLP 4x64 (7,75 ms)\nBarreira OOD",
+        "Preditor PINN (v2c)\nMLP 4x64 (8,70 ms)\nBarreira OOD",
         fc="#e3f2fd", ec="#1565c0")
     box(ax, 0.61, 0.05, 0.17, 0.15,
-        "Preditor / Fallback RC3\n3 nós (48,75 ms)",
+        "Preditor / Fallback RC3\n3 nós (49,35 ms)",
         fc="#f3e5f5", ec="#6a1b9a")
     box(ax, 0.82, 0.15, 0.15, 0.21,
         "Estimador $\\hat{\\Delta}_{ponta}$\nMín. Quadrados\nJanela $w_{obs}=60$ s",

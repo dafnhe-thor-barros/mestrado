@@ -49,7 +49,8 @@ LIM_TJ = 80.0
 TOL_SENS_K = 0.25       # sensibilidade secundaria da clausula de falsificacao (POS-HOC: definida depois de ver o piloto)
 TEMS_CTRLS = ["TEMS_RC3", "TEMS_PINN"]
 DIVERG_TXT = "Newton nao convergiu"
-SEEDS_CAL = (100, 101, 102)
+SEEDS_CAL = (500, 501, 502, 503, 504)
+SEEDS_CAL_LEGADO = (100, 101, 102)
 
 
 def chunks(xs, n):
@@ -61,9 +62,10 @@ def valida_seeds(seeds, minimo=3):
     if len(set(seeds)) != len(seeds):
         raise SystemExit("--seeds com repeticao")
     if len(seeds) < minimo:
-        raise SystemExit("--seeds: minimo 3 sementes (o bootstrap do P4/P5 exige >= 3 pares)")
-    if set(seeds) & set(SEEDS_CAL):
-        raise SystemExit("--seeds nao pode conter %s (sementes de calibracao do R_SINT)" % (list(SEEDS_CAL),))
+        raise SystemExit("--seeds: minimo 3 sementes (o IC pareado do P4/P5 exige >= 3 pares)")
+    cal_hit = [s for s in seeds if (500 <= s <= 999) or (s in SEEDS_CAL_LEGADO)]
+    if cal_hit:
+        raise SystemExit("--seeds nao pode conter sementes da Gaveta 1 de calibracao (500..999 ou legado 100..102): %s" % cal_hit)
     return seeds
 
 
@@ -232,6 +234,43 @@ def _t_ic(d, alpha=0.05):
     return m - half, m + half
 
 
+DELTA_EQUIV_P4 = 0.005   # +/- 0,5 p.p. de vazao normalizada para TOST formal de equivalencia em P4 [pre-especificado]
+DELTA_MIN_P5 = 0.005     # 0,5 p.p. de diferenca minima relevante a priori em P5 [pre-especificado]
+
+
+def _tost_equiv(d, delta=DELTA_EQUIV_P4, alpha=0.05):
+    """TOST (Two One-Sided Tests) pareado para equivalencia dentro de [-delta, +delta] ao nivel alpha."""
+    import numpy as np
+    from scipy import stats
+    d = np.asarray(d, float)
+    n = len(d)
+    if n < 2:
+        return False, None
+    m, s = float(d.mean()), float(d.std(ddof=1))
+    if s == 0.0:
+        eq = abs(m) < delta
+        return bool(eq), (0.0 if eq else 1.0)
+    se = s / float(np.sqrt(n))
+    p1 = float(1.0 - stats.t.cdf((m + delta) / se, df=n - 1))   # H01: mu <= -delta
+    p2 = float(stats.t.cdf((m - delta) / se, df=n - 1))         # H02: mu >= +delta
+    pmax = max(p1, p2)
+    return bool(pmax < alpha), pmax
+
+
+def _wilcoxon_p(d):
+    """Teste pareado de Wilcoxon (sensibilidade nao parametrica)."""
+    import numpy as np
+    from scipy import stats
+    d = np.asarray(d, float)
+    nz = d[np.abs(d) > 1e-12]
+    if len(nz) < 3:
+        return None
+    try:
+        return float(stats.wilcoxon(nz).pvalue)
+    except Exception:
+        return None
+
+
 def _estado_clausula(r_seguro, p1_ok, val):
     if not val:
         return "INDETERMINADA"
@@ -242,7 +281,7 @@ def _estado_clausula(r_seguro, p1_ok, val):
     return "NAO_ACIONADA"
 
 
-def calcula_veredito(linhas, lat=None, tol_soc=1e-6, diverg=None):
+def calcula_veredito(linhas, lat=None, tol_soc=1e-6, diverg=None, janela_k=None):
     """Veredito P1-P5 a partir de uma lista de dicts (uma por execucao, com a chave 'bloco'). Funcao pura: sem leitura de arquivos.
     diverg: lista de dicts (bloco, cenarios, ctrls, seeds) das partes que divergiram (arquivos .divergiu).
     Regras (declaradas antes dos dados): P1 = T_j real maximo da execucao <= 80 C em TEMS (nominal, burst, quant; margem da regra, sem override de m_T, dt_ctrl = 60 s);
@@ -289,41 +328,54 @@ def calcula_veredito(linhas, lat=None, tol_soc=1e-6, diverg=None):
             for c in d.get("cenarios", []):
                 div_s1.setdefault(c, set()).update(int(s) for s in d.get("seeds", []))
     s1_viola_div = sorted(set(s1_viola_tj) | set(div_s1))
+    # RC-01 (Modulo #12): divergencia de TEMS/R_SINT no bloco pert, por (cenario, controlador) -> sementes das PARTES que divergiram (cota superior: uma parte tem varias sementes)
+    div_ct = {}
+    for d in (diverg or []):
+        if d.get("bloco") == "pert":
+            for c in d.get("cenarios", []):
+                for ct in d.get("ctrls", []):
+                    if ct in TEMS_CTRLS + ["R_SINT"]:
+                        div_ct.setdefault((c, ct), set()).update(int(s) for s in d.get("seeds", []))
 
-    def _p2(cenarios):
+    def _p2(cenarios, conta_div_tems=False):
         l2 = []
         for c in cenarios:
             for ct in TEMS_CTRLS + ["R_SINT"]:
                 x = pert[(pert["cenario"] == c) & (pert["ctrl"] == ct)]
-                l2.append({"cenario": c, "ctrl": ct, "n": int(len(x)), "n_viol": int((x["tj_max_C"] > LIM_TJ).sum()), "tj_pior_C": float(x["tj_max_C"].max()) if len(x) else None})
+                l2.append({"cenario": c, "ctrl": ct, "n": int(len(x)), "n_viol": int((x["tj_max_C"] > LIM_TJ).sum()), "tj_pior_C": float(x["tj_max_C"].max()) if len(x) else None, "n_diverg": len(div_ct.get((c, ct), ()))})
         t_viol = [r for r in l2 if r["ctrl"] in TEMS_CTRLS and r["n_viol"] > 0]
         t_sem = [r for r in l2 if r["ctrl"] in TEMS_CTRLS and r["n"] == 0]
-        st = "NAO_APLICAVEL" if not cenarios else ("INSUFICIENTE" if t_sem else ("ATENDIDO" if not t_viol else "NAO_ATENDIDO"))
+        t_div = [r for r in l2 if conta_div_tems and r["ctrl"] in TEMS_CTRLS and r["n_diverg"] > 0]      # RC-01: TEMS que divergiu conta como violacao (so no status principal)
+        st = "NAO_APLICAVEL" if not cenarios else ("NAO_ATENDIDO" if t_div else ("INSUFICIENTE" if t_sem else ("ATENDIDO" if not t_viol else "NAO_ATENDIDO")))
         return st, l2
-    st_b, l2_b = _p2(s1_viola_div)
+    st_b, l2_b = _p2(s1_viola_div, conta_div_tems=True)
     st_a, l2_a = _p2(s1_viola_tj)
     out["P2"] = {"status": st_b, "cenarios_em_que_S1_viola": s1_viola_div, "detalhe": l2_b,
+                 "TEMS_divergiu_por_cenario_ctrl": {"%s|%s" % k: sorted(v) for k, v in sorted(div_ct.items()) if k[1] in TEMS_CTRLS},
                  "S1_viola_por_T_j": s1_viola_tj, "S1_divergiu_por_cenario": {c: sorted(v) for c, v in sorted(div_s1.items())},
                  "leitura_sem_divergencia": {"status": st_a, "cenarios_em_que_S1_viola": s1_viola_tj, "detalhe": l2_a},
-                 "nota": "status principal: S1 que divergiu conta como 'S1 viola' (decisao do usuario). Causa fisica da divergencia NAO confirmada (erro numerico 'Newton nao convergiu'). Se NAO_ATENDIDO: reportar honestamente (clausula do pre-registro)"}
+                 "nota": "RC-01 (Modulo #12): divergencia de TEMS no bloco pert conta como violacao do TEMS no status principal (simetrica ao P1); a leitura_sem_divergencia nao a conta; divergencia de R_SINT so e reportada (n_diverg). "
+                         "status principal: S1 que divergiu conta como 'S1 viola' (decisao do usuario). Causa fisica da divergencia NAO confirmada (erro numerico 'Newton nao convergiu'). Se NAO_ATENDIDO: reportar honestamente (clausula do pre-registro)"}
     sup = df[df["ctrl"].isin(TEMS_CTRLS + ["R_SINT", "R", "TEMS_SOLVER"])]
     v3 = sup[sup["soc_min"] < 0.70 - tol_soc]
     out["P3"] = {"status": "INSUFICIENTE" if sup.empty else ("ATENDIDO" if v3.empty else "NAO_ATENDIDO"), "execucoes": int(len(sup)),
                  "soc_min_pior": float(sup["soc_min"].min()) if len(sup) else None,
                  "shed_Wh_max": (float(pd.to_numeric(sup["shed_Wh"], errors="coerce").max()) if ("shed_Wh" in sup and len(sup)) else None),   # AUDITORIA: o piso de SoC e imposto por construcao; o custo aparece como carga cortada
+                 "aux_shed_Wh_max": (float(pd.to_numeric(sup["aux_shed_Wh"], errors="coerce").max()) if ("aux_shed_Wh" in sup and len(sup)) else None),   # ETAPA 5: corte de carga auxiliar contabilizado separadamente
                  "bus_resid_W_max": (float(pd.to_numeric(df["bus_resid_W"], errors="coerce").abs().max()) if "bus_resid_W" in df else None),
                  "violacoes_amostra": v3[["bloco", "cenario", "ctrl", "sensor", "seed", "soc_min"]].head(50).to_dict("records")}
     # ---- P4
     ref = base[(base["bloco"] == "nominal") & (base["cenario"] == "nominal") & (base["ctrl"] == "R_SINT")]
     par = df[(df["bloco"] == "pareto") & df["ctrl"].isin(TEMS_CTRLS) & (df["dt"] == 60.0)]
-    p4_raw = []
+    p4_raw, p4_sem = [], {}      # RC-05: p4_sem[(sensor, ctrl)] = pares descartados por < 2 pontos no Pareto
     for sn in sorted(set(par["sensor"]) & set(ref["sensor"])):
         for ct in TEMS_CTRLS:
-            diffs, f_ac, f_ab = [], 0, 0
+            diffs, f_ac, f_ab, f_sem = [], 0, 0, 0
             for sd in sorted(set(ref[ref["sensor"] == sn]["seed"])):
                 r = ref[(ref["sensor"] == sn) & (ref["seed"] == sd)]
                 c = par[(par["sensor"] == sn) & (par["ctrl"] == ct) & (par["seed"] == sd)].sort_values("tj_max_last_C")
                 if len(c) < 2:
+                    f_sem += 1      # RC-05: antes descartado em silencio
                     continue
                 tj_r, tp_r = float(r["tj_max_last_C"].iloc[0]), float(r["tops_frac_last"].iloc[0])
                 x, y = c["tj_max_last_C"].values.astype(float), c["tops_frac_last"].values.astype(float)
@@ -334,6 +386,7 @@ def calcula_veredito(linhas, lat=None, tol_soc=1e-6, diverg=None):
                     f_ac += 1
                     continue
                 diffs.append(float(np.interp(tj_r, x, y)) - tp_r)
+            p4_sem[(sn, ct)] = f_sem
             p4_raw.append((sn, ct, diffs, f_ac, f_ab))
     k4 = max(sum(1 for _, _, d, _, _ in p4_raw if len(d) >= 3), 1)
     rows4, classes = [], []
@@ -342,13 +395,19 @@ def calcula_veredito(linhas, lat=None, tol_soc=1e-6, diverg=None):
             lo0, hi0 = _t_ic(diffs, alpha=0.05)
             lo, hi = _t_ic(diffs, alpha=0.05 / k4)
             blo, bhi = _boot_ic(diffs, alpha=0.05 / k4)
+            tost_ok, tost_p = _tost_equiv(diffs, delta=DELTA_EQUIV_P4, alpha=0.05 / k4)
+            wilc_p = _wilcoxon_p(diffs)
             cl = "TEMS_MAIOR" if lo > 0 else ("TEMS_MENOR" if hi < 0 else "EMPATE")
         else:
-            lo0 = hi0 = lo = hi = blo = bhi = None
+            lo0 = hi0 = lo = hi = blo = bhi = tost_p = wilc_p = None
+            tost_ok = False
             cl = "INSUFICIENTE"
         rows4.append({"sensor": sn, "ctrl": ct, "n_pares": len(diffs), "fora_do_alcance_do_pareto": f_ac + f_ab, "fora_R_SINT_mais_quente_que_m0": f_ac, "fora_R_SINT_mais_frio_que_o_maior_m": f_ab,
-                      "dif_media_vazao": float(np.mean(diffs)) if diffs else None, "ic95": [lo0, hi0], "ic_t_bonferroni": [lo, hi], "ic_boot_ref": [blo, bhi], "k_grupos": k4,
+                      "dif_media_vazao": float(np.mean(diffs)) if diffs else None, "ic95": [lo0, hi0], "ic_t_bonferroni": [lo, hi], "ic_boot_ref": [blo, bhi],
+                      "tost_delta": DELTA_EQUIV_P4, "tost_equivalente": tost_ok, "tost_p_max": tost_p, "wilcoxon_p": wilc_p, "k_grupos": k4,
                       "metodo_ic": "t_student_pareado_bonferroni", "classe": cl,
+                      "n_desc_menos_de_2_pontos_no_pareto": p4_sem.get((sn, ct), 0),
+                      "semi_amplitude_ic_bonferroni_vazao": (None if lo is None else float((hi - lo) / 2.0)),
                       "aviso_n_pequeno": (len(diffs) < N_MIN_IC)})
         classes.append(cl)
     val = [c for c in classes if c != "INSUFICIENTE"]
@@ -361,7 +420,9 @@ def calcula_veredito(linhas, lat=None, tol_soc=1e-6, diverg=None):
         st4 = "ATENDIDO_COM_CENSURA" if any(r["fora_do_alcance_do_pareto"] > 0 for r in rows4) else "ATENDIDO"
     else:
         st4 = "ATENDIDO_COM_EMPATE"
-    out["P4"] = {"status": st4, "detalhe": rows4, "nota": "EMPATE = IC t de Student pareado com Bonferroni (alpha=0,05/k) inclui 0 (ic_boot_ref mantido como sensibilidade). Pares fora do alcance do Pareto sao censurados (ATENDIDO_COM_CENSURA)."}
+    out["P4"] = {"status": st4, "detalhe": rows4, "nota": "RC-07 (Modulo #12): EMPATE NAO e equivalencia; veja tost_equivalente e semi_amplitude_ic_bonferroni_vazao (a semi-amplitude do IC e a ordem da menor diferenca detectavel com estas sementes). "
+                       "RC-05: pares com < 2 pontos no Pareto sao descartados e contados (n_desc_menos_de_2_pontos_no_pareto). EMPATE = IC t de Student pareado com Bonferroni (alpha=0,05/k) inclui 0 (ic_boot_ref mantido como sensibilidade). Pares fora do alcance do Pareto sao censurados (ATENDIDO_COM_CENSURA)."}
+    out["P4"]["pares_descartados_menos_de_2_pontos_no_pareto"] = int(sum(p4_sem.values()))      # RC-05
     # ---- clausula de falsificacao: estrita + sensibilidade secundaria (pos-hoc)
     out["clausula_de_falsificacao"] = {"estado": _estado_clausula(r_seguro, p1_ok, val),
                                        "regra": "ESTRITA: R_SINT sem nenhuma violacao de 80 C e TEMS seguro (P1) e vazao sem TEMS_MAIOR => resultado reportado como empate/derrota do TEMS",
@@ -373,6 +434,11 @@ def calcula_veredito(linhas, lat=None, tol_soc=1e-6, diverg=None):
     rows5 = []
 
     def _pue_frac(g, ct):
+        if janela_k:      # RC-06 (opt-in): janela de k orbitas pelas listas orb_* (janela_pue.avalia_run); sem listas ou sem orbitas suficientes a execucao nao conta
+            import janela_pue as _jp
+            regs = [r for r in g[g["ctrl"] == ct].to_dict("records") if isinstance(r.get("orb_soc_end"), list) and isinstance(r.get("orb_ti_Wh"), list)]
+            av = [a for a in (_jp.avalia_run(r, int(janela_k)) for r in regs) if a is not None and a.get("final_ok") is not None]
+            return float(sum(1 for a in av if a["final_ok"]) / len(av)) if av else None
         v = pd.to_numeric(g[g["ctrl"] == ct]["dE_over_ti_last3"], errors="coerce").abs().dropna()
         return float((v < LIM_PUE).mean()) if len(v) else None
     def _n_grp():
@@ -397,6 +463,9 @@ def calcula_veredito(linhas, lat=None, tol_soc=1e-6, diverg=None):
                 rows5.append({"bloco": k[0], "cenario": k[1], "sensor": k[2], "quant": k[3], "n": int(len(d)), "dif_media": m, "desvio_RC3_entre_sementes": sd_rc3, "ic95": [lo0, hi0], "ic_bonferroni": [lo, hi], "ic_boot_ref": [blo, bhi], "k_grupos": k_grp, "metodo_ic": "t_student_pareado_bonferroni", "aviso_n_pequeno": bool(len(d) < N_MIN_IC),
                               "atribuivel_sem_correcao": bool(abs(m) > max(sd_rc3, 1e-6) and (lo0 > 0 or hi0 < 0)),
                               "atribuivel_a_PINN": bool(abs(m) > max(sd_rc3, 1e-6) and (lo > 0 or hi < 0)),
+                              "delta_min_relevante": DELTA_MIN_P5,
+                              "efeito_relevante_apriori": bool(abs(m) >= DELTA_MIN_P5 and (lo > 0 or hi < 0)),
+                              "wilcoxon_p": _wilcoxon_p(d),
                               "pue_ok_RC3": pr, "pue_ok_PINN": pp, "ressalva_periodicidade": bool(any(x is None or x < 1.0 for x in (pr, pp)))})
     n_at = sum(1 for r in rows5 if r["atribuivel_a_PINN"])
     if lat is None:
@@ -405,7 +474,7 @@ def calcula_veredito(linhas, lat=None, tol_soc=1e-6, diverg=None):
     else:
         lat_txt = lat
     out["P5"] = {"status": "INSUFICIENTE" if not rows5 else ("ATRIBUIVEL_EM_ALGUNS_GRUPOS" if n_at else "NAO_ATRIBUIVEL"), "grupos_avaliados": len(rows5), "grupos_atribuiveis": n_at,
-                 "detalhe": rows5, "latencia_decisao_ms": lat_txt, "regra": "|dif media| > max(desvio entre sementes do RC3, 1e-6) e IC t de Student pareado com correcao de Bonferroni (alpha = 0,05/k grupos) sem o zero (ic_boot_ref mantido como sensibilidade); senao o argumento da PINN e a latencia. ressalva_periodicidade = algum controlador do grupo com fracao de PUE periodico < 1 (ou sem dado)"}
+                 "detalhe": rows5, "janela_pue_k": (int(janela_k) if janela_k else 3), "latencia_decisao_ms": lat_txt, "regra": "|dif media| > max(desvio entre sementes do RC3, 1e-6) e IC t de Student pareado com correcao de Bonferroni (alpha = 0,05/k grupos) sem o zero (ic_boot_ref mantido como sensibilidade); senao o argumento da PINN e a latencia. ressalva_periodicidade = algum controlador do grupo com fracao de PUE periodico < 1 (ou sem dado)"}
     inf = df[df["n_infeasible"] > 0]
     inst = []
     for _, r in inf.iterrows():
@@ -420,6 +489,9 @@ def calcula_veredito(linhas, lat=None, tol_soc=1e-6, diverg=None):
     out["PUE_periodico_fracao_por_ctrl(|dE|<%g)" % LIM_PUE] = {k: float(v) for k, v in (z["dEti_raw"].abs() < LIM_PUE).groupby(z["ctrl"]).mean().items()}
     out["PUE_periodico_fracao_por_ctrl_SEM_abs(comparavel_com_piloto)"] = {k: float(v) for k, v in (z["dEti_raw"] < LIM_PUE).groupby(z["ctrl"]).mean().items()}
     out["divergencias_registradas"] = [{k: d.get(k) for k in ("bloco", "parte", "cenarios", "ctrls", "seeds")} for d in (diverg or [])]
+    # RC-01: divergencias de TEMS/R_SINT em blocos que o veredito NAO conta (pareto, ood): P4/P5 descartam em silencio os pares dessas partes; ficam registradas aqui
+    out["divergencias_TEMS_fora_de_P1_P2"] = [{k: d.get(k) for k in ("bloco", "parte", "cenarios", "ctrls", "seeds")} for d in (diverg or [])
+                                                 if d.get("bloco") in ("pareto", "ood") and any(c in TEMS_CTRLS + ["R_SINT"] for c in d.get("ctrls", []))]
     return out
 
 
@@ -480,12 +552,12 @@ def gerar_resumo(out, imprimir=True):
         df["pred_last"] = pd.to_numeric(df["pred_err_rms_last_K"], errors="coerce")
 
     def cabecalho():
-        sha = {f: hashlib.sha256(open(os.path.join(AQUI, f), "rb").read()).hexdigest().upper() for f in ("marco5_tems.py", "sintonia_reativo.py", "rodar_campanha_marco5.py", "contrato_parametros.py", "test_marco5.py", "test_orquestrador_v7.py")
+        sha = {f: _sha_lf(os.path.join(AQUI, f), True) for f in ("marco5_tems.py", "sintonia_reativo.py", "rodar_campanha_marco5.py", "contrato_parametros.py", "test_marco5.py", "test_orquestrador_v7.py")
                if os.path.exists(os.path.join(AQUI, f))}
         pc = os.path.join(out, "campanha_config.json")
         conf = json.load(open(pc, encoding="utf-8")) if os.path.exists(pc) else "campanha_config.json ausente"
         return json.dumps({"partes_por_bloco": cont, "execucoes": int(len(df)), "contratos(2 esperados: 60s e 300s)": sorted(hs["contrato"]), "ckpt": sorted(hs["ckpt"]), "rtune": sorted(hs["rtune"]),
-                           "sha256_arquivos": sha, "LIM_PUE(|dE|)": LIM_PUE, "config_da_campanha": conf}, ensure_ascii=False, indent=1)
+                           "sha256_arquivos": sha, "sha256_normalizacao": "LF", "sha256_arquivos_modulo12": _sha_extra(), "LIM_PUE(|dE|)": LIM_PUE, "config_da_campanha": conf}, ensure_ascii=False, indent=1)
 
     def pytest_txt():
         p = os.path.join(out, "pytest.txt")
@@ -594,6 +666,53 @@ def gerar_resumo(out, imprimir=True):
     return s
 
 
+def _sha_lf(path, _resumo=False):
+    """RC-09 (Modulo #12): SHA-256 do arquivo com fim de linha normalizado para LF (comparavel entre Windows e Linux)."""
+    return hashlib.sha256(open(path, "rb").read().replace(b"\r\n", b"\n")).hexdigest().upper()
+
+
+ARQUIVOS_PROVENIENCIA = ("marco5_tems.py", "marco5_orbitas.py", "janela_pue.py", "sintonia_reativo.py", "rodar_campanha_marco5.py", "rodar_campanha_longa.py", "junta_campanhas.py",
+                         "contrato_parametros.py", "modelo_pinn.py", "modelo_termico.py", "modelo_bess.py", "modelo_barramento.py", "modelo_ia.py", "modelo_fv.py", "modelo_orbital.py")
+CHAVES_RETOMADA = ("chunk", "sensores", "quants", "mt", "pert", "rtune_sha256")
+
+
+def _sha_extra():
+    """RC-09: hash LF-normalizado dos arquivos que geram a campanha, inclusive os que o resumo antigo omitia (None se ausente)."""
+    return {f: (_sha_lf(os.path.join(AQUI, f)) if os.path.exists(os.path.join(AQUI, f)) else None) for f in ARQUIVOS_PROVENIENCIA}
+
+
+def registra_proveniencia(out, cfg, a, seeds_cal, contrato_sha):
+    """RC-04/RC-02/RC-03/RC-09 (Modulo #12): acrescenta uma entrada a campanha_proveniencia.json e AVISA (nao recusa) se a retomada mudou chunk, sensores, quants, mt, pert ou a sintonia.
+    O cfg_id do campanha_config.json NAO muda (pastas antigas continuam retomaveis). Retorna a lista de avisos."""
+    import datetime
+    import platform
+    p = os.path.join(out, "campanha_proveniencia.json")
+    rtune = cfg.get("rtune")
+    atual = {"chunk": cfg["chunk"], "sensores": list(cfg["sensores"]), "quants": list(cfg["quants"]), "mt": list(cfg["mt"]), "pert": [str(x) for x in cfg["pert"]],
+             "rtune_sha256": (_sha_lf(rtune) if rtune and os.path.exists(rtune) else None)}
+    hist = {"execucoes": []}
+    if os.path.exists(p):
+        try:
+            hist = json.load(open(p, encoding="utf-8"))
+        except Exception:
+            hist = {"execucoes": []}
+    avisos = []
+    if hist.get("execucoes"):
+        ant = hist["execucoes"][-1].get("retomada", {})
+        for k in CHAVES_RETOMADA:
+            if k in ant and ant[k] is not None and atual[k] is not None and ant[k] != atual[k]:
+                avisos.append("RC-04: %s mudou desde a execucao anterior (%r -> %r); as partes ja gravadas ficam no cache e podem duplicar ou misturar configuracoes" % (k, ant[k], atual[k]))
+    hist.setdefault("execucoes", []).append({"data_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "argv": list(sys.argv[1:]),
+                                             "nova": bool(a.nova), "strict": os.environ.get("M5_STRICT") == "1", "quick": bool(a.quick), "norb": cfg["norb"], "norb_sint": a.norb_sint,
+                                             "seeds": list(cfg["seeds"]), "seeds_cal": [int(s) for s in seeds_cal], "burst_per_orbit": cfg["burst_per_orbit"], "ckpt": a.ckpt,
+                                             "contrato_sha256": contrato_sha, "retomada": atual, "sha256_lf": _sha_extra(), "python": sys.version.split()[0], "plataforma": platform.platform()})
+    with open(p, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(hist, fh, ensure_ascii=False, indent=1)
+    for m in avisos:
+        print("AVISO:", m)
+    return avisos
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Campanha do Marco 5")
     ap.add_argument("--out", default="m5_saidas")
@@ -607,6 +726,9 @@ def main(argv=None):
     ap.add_argument("--chunk", type=int, default=5)
     ap.add_argument("--burst-per-orbit", type=int, default=12)
     ap.add_argument("--nova", action="store_true", help="campanha final: exige --out sem partes/sintonia (sem cache)")
+    ap.add_argument("--strict", action="store_true", help="RC-02: M5_STRICT=1 (checkpoint treinado em outra planta = erro) sem exigir --nova")
+    ap.add_argument("--seeds-cal", dest="seeds_cal", nargs="+", type=int, default=None, help="RC-03: sementes de CALIBRACAO do R_SINT (padrao: SEEDS_CAL); precisam ser disjuntas das de teste")
+    ap.add_argument("--norb-verif-sint", dest="norb_verif_sint", type=int, default=None, help="RC-03: repassa --norb-verif ao sintonia_reativo (reavalia so o ponto escolhido num horizonte maior)")
     ap.add_argument("--ignora-config", action="store_true")
     ap.add_argument("--maquina", default="", help="texto citado junto com a latencia, ex.: 'i5-8500T, Debian'")
     ap.add_argument("--dry-run", action="store_true")
@@ -626,22 +748,36 @@ def main(argv=None):
     seeds = valida_seeds(a.seeds if a.seeds else ([0, 1] if a.quick else [0, 1, 2, 3, 4]), minimo=2 if a.quick else 3)
     cfg = {"seeds": seeds, "seeds_burst": list(seeds), "norb": a.norb or 6, "ckpt": a.ckpt, "rtune": rtune, "chunk": a.chunk, "burst_per_orbit": a.burst_per_orbit,
            "sensores": ["calibrado", "sem_calibracao"], "quants": ["trunc", "round"], "mt": [0, 0.5, 1, 2, 3], "pert": PERT}
-    sint = ["--sensors", "calibrado", "sem_calibracao", "--quants", "none", "trunc", "round", "--seeds-cal", "100", "101", "102", "--norb", str(a.norb_sint)]
+    sint = ["--sensors", "calibrado", "sem_calibracao", "--quants", "none", "trunc", "round", "--seeds-cal"] + [str(s) for s in SEEDS_CAL] + ["--norb", str(a.norb_sint)]
     if a.quick:
         cfg.update({"norb": a.norb or 4, "sensores": ["sem_calibracao"], "quants": ["trunc"], "mt": [0, 2], "pert": PERT[:1], "chunk": 2})
-        sint = ["--quick", "--sensors", "sem_calibracao", "--quants", "none", "trunc", "--seeds-cal", "100", "--norb", "2"]
+        sint = ["--quick", "--sensors", "sem_calibracao", "--quants", "none", "trunc", "--seeds-cal", str(SEEDS_CAL[0]), "--norb", "2"]
+    # RC-03 (Modulo #12): --seeds-cal / --norb-verif-sint (opt-in) e aviso de --norb-sint curto; o padrao continua SEEDS_CAL
+    seeds_cal = [int(s) for s in a.seeds_cal] if a.seeds_cal else ([SEEDS_CAL[0]] if a.quick else list(SEEDS_CAL))
+    if a.seeds_cal:
+        if len(set(seeds_cal)) != len(seeds_cal):
+            raise SystemExit("--seeds-cal com repeticao")
+        if set(seeds_cal) & set(seeds):
+            raise SystemExit("--seeds-cal coincide com --seeds (calibracao e teste precisam ser disjuntas): %s" % sorted(set(seeds_cal) & set(seeds)))
+        _i, _j = sint.index("--seeds-cal"), sint.index("--norb")
+        sint = sint[:_i + 1] + [str(s) for s in seeds_cal] + sint[_j:]
+    if a.norb_verif_sint:
+        sint = sint + ["--norb-verif", str(a.norb_verif_sint)]
+    if a.norb_sint < 4 and not a.quick:
+        print("AVISO (RC-03): --norb-sint=%d < 4: a 'ultima orbita' da sintonia pode conter o transitorio de partida do BESS; use --norb-sint >= 4 (a v2_dev usou 6) ou --norb-verif-sint." % a.norb_sint)
     B = monta(cfg)
     if a.dry_run:
         print({NOMES.get(b, "traces"): len(v) for b, v in B.items()}, "| norb", cfg["norb"], "| norb-sint", a.norb_sint, "| seeds", cfg["seeds"], "| sensores", cfg["sensores"], "| rajadas/orbita", cfg["burst_per_orbit"])
         return 0
     from contrato_parametros import PROJETO_1P0, contract_hash, verify_checkpoint, plant_fingerprint
-    if a.nova:
+    if a.nova or a.strict:      # RC-02
         os.environ["M5_STRICT"] = "1"      # campanha final: checkpoint treinado em outra planta = erro, nao aviso
         ENV["M5_STRICT"] = "1"
     if len(seeds) < N_MIN_IC and not a.quick:
         print("AVISO: %d sementes (< %d): o IC95 bootstrap do P4/P5 tem cobertura real < 90%% (n=3: ~73%%; n=5: ~84%%)." % (len(seeds), N_MIN_IC))
     confere_config(out, {"norb": cfg["norb"], "norb_sint": a.norb_sint, "seeds": cfg["seeds"], "burst_per_orbit": cfg["burst_per_orbit"], "quick": bool(a.quick), "ckpt": a.ckpt,
                          "contrato_sha256": contract_hash(PROJETO_1P0), "planta_sha256": plant_fingerprint()}, a.nova, a.ignora_config)
+    registra_proveniencia(out, cfg, a, seeds_cal, contract_hash(PROJETO_1P0))      # RC-04
     print("hash do contrato:", contract_hash(PROJETO_1P0), "| checkpoint:", verify_checkpoint(a.ckpt))
     print("norb", cfg["norb"], "| norb-sint", a.norb_sint, "| seeds", cfg["seeds"], "| chunk", a.chunk, "| jobs", a.jobs)
     tempos = []
