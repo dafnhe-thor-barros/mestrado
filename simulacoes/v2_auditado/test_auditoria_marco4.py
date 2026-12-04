@@ -240,9 +240,9 @@ def test_verifica_saidas_nao_sobrescreve_sem_permissao(tmp_path):
     am.verifica_saidas(str(tmp_path / "outro.json"), f, False, True)                 # --sem-figura ignora a figura
 
 
-def test_argumentos_padrao_reproduzem_a_auditoria_anterior():
+def test_argumentos_padrao_usam_a_referencia_fina_160_1():
     a = am._parse([])
-    assert (a.ood_amostragem, a.ref_N, a.ref_dt, a.n_in, a.n_ood, a.seed_in, a.seed_ood) == ("misto", 80, 2.0, 300, 200, 42, 99)
+    assert (a.ood_amostragem, a.ref_N, a.ref_dt, a.n_in, a.n_ood, a.seed_in, a.seed_ood) == ("misto", 160, 1.0, 300, 200, 42, 99)
     assert a.janelas_orbita is False and a.sobrescrever is False and a.sem_figura is False and a.dominio == "auto" and a.solver_extra == ""
     assert am._parse(["--ood-amostragem", "lhs_rejeicao", "--ref-N", "160", "--ref-dt", "1"]).ref_dt == 1.0
     with pytest.raises(SystemExit):
@@ -317,3 +317,8 @@ def test_reproduz_o_json_de_referencia_com_os_padroes():
         pytest.skip("JSON de referencia ou v2c.pt ausente")
     rep = am.main(["--saida", os.path.join(pasta, "saida_m9_v2_teste.json"), "--sem-figura", "--comparar-com", ref, "--sobrescrever"])
     assert rep["comparacao_com_referencia"]["diferencas"] == [], rep["comparacao_com_referencia"]["diferencas"]
+
+
+def test_referencia_antiga_80_2_continua_acessivel_por_argumento():
+    a = am._parse(["--ref-N", "80", "--ref-dt", "2.0"])
+    assert (a.ref_N, a.ref_dt) == (80, 2.0)

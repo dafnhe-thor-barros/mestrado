@@ -15,7 +15,7 @@ mesmas chaves do JSON); tudo novo e opt-in ou entra em CHAVES NOVAS do JSON. `--
        (quantos casos com d <= 0.15 subestimam o pico mais que M_PRED_K). M_PRED_K = maximo de amostra (n = 300), nao limite garantido.
        FATO NOVO (usuario, caso R04 do eval do Modulo #8): d = 0,083 e subestimacao de 1,1097 C > 1,09 K. Ver cobertura_margem e R04_EVAL_MODULO8.
  A-04  metricas_extra: erro no valor FINAL de T_j e fracao de janelas com pico em t = 0 (onde o erro de pico e nulo por construcao com hard_ic).
- A-05  --ref-N/--ref-dt (solver de referencia; padrao 80 e 2 s), erro_solver_referencia no JSON, --solver-extra "40:5,40:10" (benchmark e erro de solvers mais baratos).
+ A-05  --ref-N/--ref-dt (solver de referencia; padrao 160 e 1 s desde o Modulo #12, antes 80 e 2 s), erro_solver_referencia no JSON, --solver-extra "40:5,40:10" (benchmark e erro de solvers mais baratos).
  A-06  benchmark_rc_cpu_ms (tempo do RC2/RC3 no mesmo hardware) e speedup_rc3_vs_pinn.
  A-07  --ood-amostragem {misto (padrao, = auditoria anterior), lhs_rejeicao}; ood_composicao no JSON (quantos casos vieram do LHS e quantos do sorteio uniforme);
        load(..., verificar=True); pasta da figura criada; imports pesados (torch, matplotlib, scipy.qmc) so dentro das funcoes; --ckpt/--saida/--figura.
@@ -573,8 +573,8 @@ def _parse(argv=None):
     ap.add_argument("--seed-in", type=int, default=42)
     ap.add_argument("--seed-ood", type=int, default=99)
     ap.add_argument("--ood-amostragem", choices=("misto", "lhs_rejeicao"), default="misto")
-    ap.add_argument("--ref-N", type=int, default=80, help="nos do solver de referencia (padrao 80)")
-    ap.add_argument("--ref-dt", type=float, default=2.0, help="passo do solver de referencia em s (padrao 2)")
+    ap.add_argument("--ref-N", type=int, default=160, help="nos do solver de referencia (padrao 160; ate o Modulo #12 era 80)")
+    ap.add_argument("--ref-dt", type=float, default=1.0, help="passo do solver de referencia em s (padrao 1; ate o Modulo #12 era 2)")
     ap.add_argument("--solver-extra", default="", help="solvers extras para benchmark/erro, ex.: 40:5,40:10")
     ap.add_argument("--n-ref-solver", type=int, default=6)
     ap.add_argument("--janelas-orbita", action="store_true")
