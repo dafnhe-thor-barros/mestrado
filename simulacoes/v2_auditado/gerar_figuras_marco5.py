@@ -148,7 +148,7 @@ def main():
     ax_p2.set_title("(a) Critério P2: pior $T_j$ sob perturbações (20 órbitas, $n=20$)")
     ax_p2.legend(loc="upper left", frameon=True, ncol=2)
 
-    # (b) Latencia isolada (m5_n20_4860_s10_29)
+    # (b) Latencia isolada (m5_n20_4860_v2_dev/latencia_isolada.json; decision_ms_mean = decisao completa)
     lat_map = {r["ctrl"]: r for r in lat_raw["resultados"]}
     cats = ["TEMS_RC3", "TEMS_PINN"]
     means = [lat_map[c]["decision_ms_mean"] for c in cats]
