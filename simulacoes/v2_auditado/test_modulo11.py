@@ -271,3 +271,24 @@ def test_wrapper_recusa_tb_divergente(monkeypatch):
     monkeypatch.setattr(jp, "TB", 1e-9)
     with pytest.raises(RuntimeError):
         importlib.import_module("marco5_orbitas")
+
+
+def test_gate_final_s01_valida_sintonia_norb(monkeypatch):
+    mt = pytest.importorskip("marco5_tems")
+    cp = pytest.importorskip("contrato_parametros")
+    base = {
+        "contrato_sha256": cp.contract_hash(cp.PROJETO_1P0),
+        "seeds_cal": [500, 501, 502, 503, 504],
+        "sensores": {"sem_calibracao|none": {"viavel": True, "kp": 20.0, "ki": 0.5, "margem": 2.0}},
+    }
+    monkeypatch.delenv("M5_STRICT_SINTONIA_NORB", raising=False)
+    # norb=6 (v2_dev) deve passar
+    assert mt.valida_sintonia(dict(base, norb=6), "fake.json", [10, 11], "sem_calibracao")["r_kp"] == 20.0
+    # norb=3 (< 4) deve ser recusado
+    with pytest.raises(RuntimeError, match="S-01"):
+        mt.valida_sintonia(dict(base, norb=3), "fake.json", [10, 11], "sem_calibracao")
+    # opt-in estrito: norb=4 recusado, norb=6 aceito
+    monkeypatch.setenv("M5_STRICT_SINTONIA_NORB", "1")
+    with pytest.raises(RuntimeError, match="S-01"):
+        mt.valida_sintonia(dict(base, norb=4), "fake.json", [10, 11], "sem_calibracao")
+    assert mt.valida_sintonia(dict(base, norb=6), "fake.json", [10, 11], "sem_calibracao")["r_kp"] == 20.0

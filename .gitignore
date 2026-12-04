@@ -31,3 +31,9 @@ Thumbs.db
 *.zip
 backups/
 simulacoesbkp/
+
+# Campanhas pesadas (Gate Final)
+simulacoes/v2_auditado/m5_n20_4860_v2_dev/*.json
+simulacoes/v2_auditado/m5_n20_4860_s10_29/*.json
+!simulacoes/v2_auditado/m5_n20_4860_v2_dev/*_resumo*.json
+!simulacoes/v2_auditado/m5_n20_4860_s10_29/*_resumo*.json

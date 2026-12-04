@@ -755,6 +755,12 @@ def valida_sintonia(t, path, seeds_teste, sensor, quant="none"):
     comum = set(int(s) for s in seeds_teste) & set(int(s) for s in t["seeds_cal"])
     if comum:
         raise RuntimeError("sementes de teste coincidem com as de calibracao do R: %s" % sorted(comum))
+    norb_s = t.get("norb") if t.get("norb") is not None else (t.get("proveniencia") or {}).get("norb")
+    if norb_s is not None and int(norb_s) < 4:
+        raise RuntimeError("S-01: sintonia do R feita com norb=%s (< 4 orbitas): refazer sintonia_reativo.py" % (norb_s,))
+    import os as _os
+    if _os.environ.get("M5_STRICT_SINTONIA_NORB") == "1" and (norb_s is None or int(norb_s) < 6):
+        raise RuntimeError("S-01 (estrito): sintonia do R exige norb >= 6 (recebido %r)" % (norb_s,))
     k = chave_sintonia(sensor, quant)
     s = t.get("sensores", {}).get(k)
     if s is None or not s.get("viavel"):
