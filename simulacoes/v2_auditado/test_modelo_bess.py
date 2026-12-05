@@ -294,3 +294,25 @@ def test_conferencia_cruzada_com_orbit_budget_incluindo_perdas_da_bateria():
     o = mb.orbit_budget(TE, T)
     s = mbs.size_bess(TE, T, 18000.0, continuous=True)
     assert abs(o["E_nom_req_Wh"] - s["E_req_BOL_Wh"]) < 1e-6 and abs(o["P_TI_sun_sustentavel_W"] - s["P_TI_sun_sust_W"]) < 1e-6
+
+
+def test_bess_terminal_fade_neutral():
+    import modelo_bess as _bess
+    cap, rmult = _bess.terminal_fade_factor(0.0, life_profile=None)
+    assert cap == 1.0 and rmult == 1.0
+
+
+def test_bess_terminal_fade_eol():
+    import modelo_bess as _bess
+    cap, rmult = _bess.terminal_fade_factor(60000.0, life_profile="bess_eol")
+    assert 0.50 <= cap < 0.80
+    assert rmult > 2.0
+
+
+def test_bess_terminal_fade_monotonic():
+    import modelo_bess as _bess
+    c0, r0 = _bess.terminal_fade_factor(0.0, life_profile="bess_bol")
+    c1, r1 = _bess.terminal_fade_factor(30000.0, life_profile="bess_bol")
+    c2, r2 = _bess.terminal_fade_factor(60000.0, life_profile="bess_bol")
+    assert c0 > c1 > c2
+    assert r0 < r1 < r2

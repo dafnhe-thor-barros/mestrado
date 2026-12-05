@@ -26,9 +26,78 @@ import math
 import json
 import types
 import numpy as np
+from scipy.interpolate import PchipInterpolator as PCHIP
 
 # ---------------------------------------------------------------- celula VES 16 [FONTE: datasheet Saft, lido]
 V_CELL_NOM = 3.6            # V, tensao nominal
+
+OCV_PROFILES = {
+    None: None,
+    "ves16_ocv_low": {
+        "soc": [0.00, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45,
+                0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95, 1.00],
+        "v": [3.000, 3.267, 3.361, 3.414, 3.456, 3.487, 3.516, 3.542, 3.565, 3.586,
+              3.611, 3.637, 3.677, 3.720, 3.767, 3.815, 3.862, 3.910, 3.963, 4.020, 4.100],
+        "fonte": "Proxy Saft VL34570 xlr C/5 @ 20C, recortado 3.0-4.1 V [HIPOTESE DECLARADA]",
+    },
+    "ves16_ocv_high": {
+        "soc": [0.00, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45,
+                0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95, 1.00],
+        "v": [3.000, 3.313, 3.409, 3.457, 3.495, 3.524, 3.551, 3.572, 3.593, 3.609,
+              3.629, 3.657, 3.692, 3.735, 3.779, 3.822, 3.866, 3.909, 3.963, 4.020, 4.100],
+        "fonte": "Proxy Saft MP176065 xtd C/8 @ 25C, recortado 3.0-4.1 V [HIPOTESE DECLARADA]",
+    },
+    "ves16_ocv_nom": {
+        "soc": [0.00, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45,
+                0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95, 1.00],
+        "v": [3.000, 3.290, 3.385, 3.436, 3.476, 3.506, 3.534, 3.557, 3.579, 3.598,
+              3.620, 3.651, 3.685, 3.728, 3.773, 3.819, 3.864, 3.910, 3.963, 4.020, 4.100],
+        "fonte": "Media PCHIP entre VL34570 e MP176065, recortado 3.0-4.1 V [HIPOTESE DECLARADA]",
+    },
+    "nca18650_ocv": {
+        "soc": [0.00, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45,
+                0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95, 1.00],
+        "v": [3.000, 3.312, 3.354, 3.414, 3.476, 3.521, 3.552, 3.578, 3.603, 3.630,
+              3.659, 3.696, 3.749, 3.795, 3.836, 3.874, 3.911, 3.953, 4.003, 4.056, 4.100],
+        "fonte": "Zenodo 8369275 NCR18650B pseudo-OCV media carga/descarga 0.05C, recortado 3.0-4.1 V [HIPOTESE DECLARADA]",
+    },
+    "nca18650_ocv_ch": {
+        "soc": [0.00, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45,
+                0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95, 1.00],
+        "v": [3.000, 3.367, 3.391, 3.440, 3.499, 3.546, 3.575, 3.600, 3.624, 3.649,
+              3.678, 3.713, 3.764, 3.808, 3.845, 3.882, 3.917, 3.955, 4.001, 4.052, 4.100],
+        "fonte": "Zenodo 8369275 NCR18650B pseudo-OCV carga 0.05C [HIPOTESE DECLARADA]",
+    },
+    "nca18650_ocv_dc": {
+        "soc": [0.00, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45,
+                0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95, 1.00],
+        "v": [3.000, 3.268, 3.321, 3.391, 3.451, 3.497, 3.530, 3.557, 3.583, 3.609,
+              3.640, 3.678, 3.734, 3.783, 3.826, 3.865, 3.904, 3.951, 4.005, 4.056, 4.100],
+        "fonte": "Zenodo 8369275 NCR18650B pseudo-OCV descarga 0.05C [HIPOTESE DECLARADA]",
+    },
+}
+
+
+def ocv_voltage(soc, profile):
+    """Retorna tensao de celula para o SoC dado. profile=None => V_CELL_NOM."""
+    if profile is None:
+        return V_CELL_NOM
+    p = OCV_PROFILES[profile]
+    # clamp para evitar extrapolacao
+    s = float(np.clip(soc, 0.0, 1.0))
+    return float(PCHIP(p["soc"], p["v"])(s))
+
+
+def cell_voltage_limits(E, e_cap, ocv_profile, i_cell=0.0, r_int_mohm=0.0):
+    """Retorna (V_cell_ocv, V_cell_term) para o SoC quimico dado.
+       i_cell > 0 descarrega => V_term = OCV - I*Rint
+       i_cell < 0 carrega   => V_term = OCV + I*Rint (simplificado)
+    """
+    soc = float(np.clip(E / e_cap, 0.0, 1.0)) if e_cap > 0 else 0.0
+    ocv = ocv_voltage(soc, ocv_profile)
+    r = r_int_mohm * 1e-3
+    v_term = ocv - i_cell * r
+    return ocv, v_term
 C_CELL_AH = 4.5             # Ah, C/1.5, 4.1 V/3 V, 20 C
 V_CELL_MAX = 4.1            # V, tensao maxima de carga
 V_CELL_MIN = 2.7            # V, limite inferior de descarga continua (0 a +45 C)
@@ -56,6 +125,14 @@ FADE_PREVOT_60K = {"20%DoD_20C_EOCV3.9V": 0.93, "20%DoD_20C_EOCV4.05V": 0.87, "3
 # ---------------------------------------------------------------- hipoteses de projeto
 SOC_MIN, SOC_MAX = 0.70, 0.95   # janela util [decisao do usuario]
 FADE_EOL = 0.20     # [HIPOTESE DECLARADA] perda de capacidade no EOL; decisao do usuario (01/12/2026): manter 0,20, conservador frente a 0,13-0,15 (20 C, 20-30% DoD)
+
+BESS_LIFE_PROFILES = {
+    None: {"fade": FADE_EOL, "r_int_factor": 1.0, "desc": "parametros avulsos do contrato"},
+    "bess_bol": {"fade": 0.00, "r_int_factor": 1.0, "desc": "Beginning of Life; R_int ~35 mOhm"},
+    "bess_mol": {"fade": 0.10, "r_int_factor": 1.5, "desc": "Middle of Life; R_int ~1.5x BOL"},
+    "bess_eol": {"fade": 0.20, "r_int_factor": 2.0, "desc": "End of Life; R_int ~2x BOL [HIPOTESE DECLARADA]"},
+}
+R_INT_REF_MOHM = 35.0  # [HIPOTESE DECLARADA] referencia BOL: Prevot et al. 2017 ~30-38 mOhm; Small GEO <=35 mOhm
 N_SER = 108         # [HIPOTESE DECLARADA] celulas em serie (herdado do legado 108S): V_pack = 388.8 V nominal, 291.6..442.8 V
 MISSION_YEARS = 10.0  # [LEGADO] vida de projeto, sem fonte
 Q_AUX_FRAC = 903.2 / 1000.0   # [LEGADO 4_1] fracao de P_aux que vira calor interno
@@ -138,10 +215,56 @@ def analytic_orbit(t_ecl, T, p_ti_ecl, par=None):
             "P_TI_sun_sust_W": max(0.0, (l_sun - p["p_aux"]) * chain), "viavel_sol": bool(l_sun >= p["p_aux"])}
 
 
+def apply_n_par_fault(bess, n_par_new):
+    """Atualiza bess quando n_par muda (string aberta)."""
+    if n_par_new == bess["n_par"]:
+        return bess
+    bess = dict(bess)
+    n_ser = bess.get("n_ser", N_SER)
+    bess["n_par"] = n_par_new
+    bess["n_cells"] = n_ser * n_par_new
+    return bess
+
+
+def resolve_life_profile(c):
+    """Retorna (fade, r_int_factor) a partir do contrato, respeitando life_profile."""
+    lp = c.get("life_profile")
+    if lp is None:
+        return c["fade"], c["r_int_factor"]
+    prof = BESS_LIFE_PROFILES[lp]
+    return prof["fade"], prof["r_int_factor"]
+
+
+def terminal_fade_factor(cycles_equivalent, life_profile=None, cycles_eol=LEO_CYCLES_AT_40DOD):
+    """Retorna (cap_rem_frac, r_int_mult) com base em ciclos equivalentes acumulados.
+    - life_profile=None: neutro -> (1.0 - FADE_EOL, 1.0) quando cycles_equivalent=0 ou usa perfil avulso.
+      Para neutralidade estrita com o codigo antigo: retorna (1.0, 1.0) quando life_profile is None e cycles_equivalent == 0.
+    - Com life_profile ativo ('bess_bol', 'bess_mol', 'bess_eol'): combina o piso do perfil com degradacao
+      monotonica sqrt(cycles/cycles_eol) (modelo SEI/difusao, [HIPOTESE DECLARADA]).
+    """
+    cyc = max(0.0, float(cycles_equivalent))
+    if life_profile is None:
+        if cyc == 0.0:
+            return 1.0, 1.0
+        frac = math.sqrt(cyc / max(float(cycles_eol), 1.0))
+        cap_rem = max(0.50, 1.0 - FADE_EOL * frac)
+        r_mult = 1.0 + 1.0 * frac
+        return cap_rem, r_mult
+    prof = BESS_LIFE_PROFILES[life_profile]
+    base_fade = prof["fade"]
+    base_rmult = prof["r_int_factor"]
+    frac = math.sqrt(cyc / max(float(cycles_eol), 1.0))
+    cap_rem = max(0.50, (1.0 - base_fade) * (1.0 - 0.10 * frac))
+    r_mult = base_rmult * (1.0 + 0.50 * frac)
+    return cap_rem, r_mult
+
+
 def size_bess(t_ecl, T, p_ti_ecl, par=None, fade=FADE_EOL, n_ser=N_SER, continuous=False, e_cell_wh=None):
     """Capacidade no EOL tal que a energia quimica do eclipse ocupe a janela: E_cap_EOL = E_quim/(SOC_MAX-SOC_MIN);
     BOL = EOL/(1-fade); n_par = ceil(E_BOL/(n_ser E_cel)).  Massa = so celulas (massa maxima do datasheet), sem modulo/estrutura.
     e_cell_wh (S-05): energia por celula [Wh] (padrao E_CELL_WH = 16,2); use e_cell_wh(T, c) do modulo para a sensibilidade."""
+    if isinstance(par, dict) and par.get("life_profile") is not None and fade == FADE_EOL:
+        fade, _ = resolve_life_profile(par)
     if not (_isnum(fade) and 0.0 <= fade < 1.0):
         raise ValueError("fade deve estar em [0, 1)")
     ec = _ecell(e_cell_wh)
@@ -159,6 +282,8 @@ def size_bess(t_ecl, T, p_ti_ecl, par=None, fade=FADE_EOL, n_ser=N_SER, continuo
 
 def max_ti_ecl(t_ecl, n_cells, par=None, fade=FADE_EOL, e_cell_wh=None):
     """TI maxima no eclipse para um BESS dado (janela inteira usada). Retorna (P_TI_W, aux_atendido)."""
+    if isinstance(par, dict) and par.get("life_profile") is not None and fade == FADE_EOL:
+        fade, _ = resolve_life_profile(par)
     p = _par(par)
     ec = _ecell(e_cell_wh)
     e_chem = (SOC_MAX - SOC_MIN) * n_cells * ec * (1.0 - fade)
@@ -166,12 +291,12 @@ def max_ti_ecl(t_ecl, n_cells, par=None, fade=FADE_EOL, e_cell_wh=None):
     return max(0.0, (l - p["p_aux"]) * p["eta_dab"] * p["eta_pol"]), bool(l >= p["p_aux"])
 
 
-def taxas_c(bess, t_ecl, T, p_ti_ecl, par=None):
+def taxas_c(bess, t_ecl, T, p_ti_ecl, par=None, ocv_profile=None, soc_ref=0.825):
     """S-06/S-07. Correntes medias por celula no eclipse (descarga) e no sol (carga), e as folgas contra os limites do datasheet.
     c_dis, c_chg em multiplos de C_CELL_AH (nominal BOL). folga_c_chg = (C/2,5)/c_chg; margem_i_dis_20A = 20 A / i_dis (leitura mais restritiva de 'Continuous ~2 s pulse 20 A')."""
     p = _par(par)
     a = analytic_orbit(t_ecl, T, p_ti_ecl, par)
-    v_pack = bess["n_ser"] * V_CELL_NOM
+    v_pack = bess["n_ser"] * ocv_voltage(soc_ref, ocv_profile)
     i_dis = a["s_out_W"] / v_pack / bess["n_par"]
     i_chg = p["eta_bd"] * a["S_bus_W"] / v_pack / bess["n_par"]
     c_dis, c_chg = i_dis / C_CELL_AH, i_chg / C_CELL_AH
@@ -202,7 +327,7 @@ def fade_sensibilidade(t_ecl, T, p_ti_ecl, par=None, tabela=None):
 
 
 def simulate(bess, t_ecl, T, n_orb=10, dt=10.0, p_ti_sun_req=40000.0, p_ti_ecl_req=18000.0, par=None, soc0=SOC_MAX,
-             life="eol", c_rate_chg=CHG_C_RATE_LEO, return_records=False):
+             life="eol", c_rate_chg=CHG_C_RATE_LEO, return_records=False, ocv_profile=None):
     """d E/dt = eta_ch s_chg - s_dis/eta_dis  [W], E em Wh, SoC = E/E_cap. Eclipse: PV = 0 (sem penumbra). Politica de despacho (NAO e TEMS, nao otimiza nada):
     atende a TI pedida; se a energia acima de SOC_MIN nao cobre o restante do eclipse, REDUZ a TI de forma uniforme (racionamento: energia disponivel
     / tempo restante de eclipse, que a geometria orbital fornece). P_aux so falha se a bateria nao cobre nem P_aux.
@@ -221,9 +346,6 @@ def simulate(bess, t_ecl, T, n_orb=10, dt=10.0, p_ti_sun_req=40000.0, p_ti_ecl_r
     f_life = (1.0 - bess["fade"]) if life == "eol" else 1.0
     e_cap = n_ser * n_par * ec * f_life
     e_min, e_max = SOC_MIN * e_cap, SOC_MAX * e_cap
-    v_pack = n_ser * V_CELL_NOM
-    p_chg_term_max = n_par * C_CELL_AH * c_rate_chg * v_pack
-    p_dis_term_max = n_par * I_DIS_MAX_A * v_pack     # AUDITORIA (M11): aplica limite de descarga continua I_DIS_MAX_A
     i_dis_limit_hits = 0
     chain = p["eta_dab"] * p["eta_pol"]
     n_steps = int(round(n_orb * T / dt))
@@ -234,6 +356,9 @@ def simulate(bess, t_ecl, T, n_orb=10, dt=10.0, p_ti_sun_req=40000.0, p_ti_ecl_r
     E = soc0 * e_cap
     soc[0] = soc0
     for k in range(n_steps):
+        v_pack = n_ser * ocv_voltage(E / e_cap, ocv_profile)
+        p_chg_term_max = n_par * C_CELL_AH * c_rate_chg * v_pack
+        p_dis_term_max = n_par * I_DIS_MAX_A * v_pack     # AUDITORIA (M11): aplica limite de descarga continua I_DIS_MAX_A
         ecl = ((k + 0.5) * dt) % T < t_ecl
         pv = 0.0 if ecl else p["p_pv_out"]
         ti_req = p_ti_ecl_req if ecl else p_ti_sun_req

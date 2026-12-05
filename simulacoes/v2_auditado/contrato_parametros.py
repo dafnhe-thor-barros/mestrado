@@ -26,17 +26,65 @@ A_PL_PROJETO = 49.89754          # m2, area de projeto do Marco 3 (38.176,18 W T
 CONTRATO_BASE = {
     "eta_buck": 0.91, "eta_dab": 0.9655, "eta_bd": 0.97, "eta_ch": 0.995, "eta_dis": 0.97,   # [HIPOTESE DECLARADA] (Marco 2b/2c)
     "p_aux": 1000.0, "q_aux": 903.2, "q_oisl": 343.2, "p_pv": 50000.0,                          # [LEGADO 4_1] / decisao do usuario
-    "fade": 0.20, "n_ser": 108, "e_cell": 16.2, "soc_min": 0.70, "soc_max": 0.95,               # BESS (Marco 2c)
+    "fade": 0.20, # [HIPOTESE DECLARADA] perda de capacidade no EOL; sobrescrito por life_profile
+    "r_int_mohm": 0.0,      # resistencia interna da celula [mOhm]; 0.0 = neutro; referencia BOL = 35.0 mOhm
+    "r_int_factor": 1.0,    # fator multiplicador de R_int para envelhecimento; 1.0 = neutro
+    "life_profile": None,   # None = parametros avulsos; opt-in: "bess_bol", "bess_mol", "bess_eol"
+    "n_ser": 108, "e_cell": 16.2, "soc_min": 0.70, "soc_max": 0.95,               # BESS (Marco 2c)
     "n_mod": 100, "tj_lim_c": 80.0, "f_min": 300.0, "f_max": 1410.0, "tops_mod": 624.0,         # Marco 2d / limite de controle
     "w_s": 300.0, "dt_ctrl": 60.0, "dt_sim": 5.0,                                               # horizonte W e periodos [HIPOTESE DECLARADA]
     "bat_losses_in_qrest": True,                                                                 # default aprovado: perdas eta_ch/eta_dis em q_rest [HIPOTESE DECLARADA]
+    "ocv_profile": None, # None = 3.6 V constante; opt-in: "ves16_ocv_nom"/low/high, "nca18650_ocv"/ch/dc
 }
+# r_bus_mohm pode ser adicionado opt-in em perfis futuros (ex.: FMECA); padrao 0.0 em modelo_barramento.py
 LEGADO_2B_0P90 = dict(CONTRATO_BASE, nome="LEGADO_2B_0P90", eta_pol=0.90)   # reproduz as regressoes confirmadas localmente
 PROJETO_1P0 = dict(CONTRATO_BASE, nome="PROJETO_1P0", eta_pol=1.0)           # decisao do usuario: eta_POL,ext = 1.0
+FMECA_BASE = dict(PROJETO_1P0,
+    nome="FMECA",
+    ocv_profile="ves16_ocv_nom",
+    life_profile="bess_eol",
+    r_int_mohm=35.0,
+    r_bus_mohm=10.0,
+    fault_events=[
+        # F5: aumento de R_bus
+        {"id": "F5_rbus_x10", "t_ini": 300.0, "dur": 600.0, "rampa": 30.0,
+         "alvo": "r_bus_mohm", "modo": "scale", "valor": 10.0, "camada": "planta", "ativo": False},
+        # F3: degradacao de radiador
+        {"id": "F3_apl_-20pct", "t_ini": 300.0, "dur": 600.0, "rampa": 60.0,
+         "alvo": "a_pl", "modo": "scale", "valor": 0.80, "camada": "planta", "ativo": False},
+        # F10: falha parcial PV
+        {"id": "F10_pv_-30pct", "t_ini": 300.0, "dur": 1200.0, "rampa": 10.0,
+         "alvo": "p_pv", "modo": "scale", "valor": 0.70, "camada": "planta", "ativo": False},
+    ],
+)
+# FASE 6 (05/12/2026): contrato v3 sintonizado na gaveta de calibracao (500-999) e validado no cofre (1000-1999)
+CONTRATO_V3 = dict(FMECA_BASE,
+    nome="CONTRATO_V3",
+    w_s=600.0,       # horizonte preditivo re-sintonizado (era 300.0 s) [CALIBRACAO 05/12/2026]
+    dt_ctrl=30.0,    # periodo de controle re-sintonizado (era 60.0 s; multiplo de dt_sim=5.0 s e divisor de w_s=600.0 s) [CALIBRACAO 05/12/2026]
+)
+# FASE 7 (05/12/2026): contrato v7 opt-in com DeepXDE e barramento dinamico (Middlebrook)
+CONTRATO_V7 = dict(CONTRATO_V3,
+    nome="CONTRATO_V7",
+    use_deepxde=False,          # False = PyTorch puro; True = backend DeepXDE (modelo_pinn_deepxde.py)
+    bus_model="static",         # "static" (identico a Fase 6) | "dynamic" (bus_step_dynamic)
+    C_bus_F=5e-3,               # capacitancia do barramento HVDC [F]
+    L_H=1e-4,                   # indutancia equivalente do filtro de entrada [H]
+    V_bus_ref_V=400.0,          # tensao de referencia do barramento [V]
+    converter_mode="regulated", # "regulated" | "mppt"
+    middlebrook_margin_dB=6.0,  # margem minima de estabilidade de Middlebrook [dB] (|Z_out/Z_in| <= 0.5)
+)
+# FASE 8 (05/12/2026): contrato v8 opt-in com constelacao 20+2 nos e offload OISL
+CONTRATO_V8 = dict(CONTRATO_V7,
+    nome="CONTRATO_V8",
+    use_constellation=False,    # False = no unico (neutro); True = offload estatistico via modelo_constelacao.py
+)
 CONTRATOS_LEGADOS = ("LEGADO_2B_0P90",)   # referencia historica: so reproduz regressoes; divergir de modelo_termico (eta_pol) e esperado
 
 M_PRED_K = 1.09                  # [CALCULADO] pior subestimacao do pico da PINN v2c.pt na auditoria LHS300 com c_area=4860 (-1.0865 C -> 1.09 K)
 M_PRED_K_RC3 = 0.33              # [CALCULADO] pior subestimacao do pico do RC3 na auditoria LHS300 com c_area=4860 (-0.3246 C -> 0.33 K)
+M_PRED_K_RC3_V8 = 1.50           # [CALCULADO 05/12/2026] recalibrado na Etapa 2 (seeds 500-501, CONTRATO_V8): zero violacoes, max ti_Wh
+M_PRED_K_PINN_V8 = 1.94          # [CALCULADO 05/12/2026] p99 subestimacao de v3c.pt (DeepXDE v1.15.1, seeds 500-502, CONTRATO_V8)
 M_OOD_MAX_K = 3.0                # [HIPOTESE DECLARADA] alargamento linear da margem entre os cortes de OOD
 OOD_CORTES = (0.15, 0.35)        # [CALCULADO/ALINHADO] cortes em norma L2 (mesma metrica de auditoria_marco4_robusta.box_distance_v2)
 DTIP_PRIOR, DTIP_RANGE = 7.5, (0.0, 15.0)
@@ -50,6 +98,7 @@ SENSOR_MARGEM_K = {"ideal": 0.0, "calibrado": 0.5, "sem_calibracao": 1.5}   # vi
 GAVETA_CALIBRACAO = (500, 999)
 GAVETA_DESENVOLVIMENTO = (10, 499)
 GAVETA_COFRE = (1000, 1999)
+GAVETA_FMECA = (2000, 2999)  # gaveta dedicada para cenarios FMECA
 
 CHECKPOINTS_SHA256 = {   # commit a0f34c6; conferir com simulacoes/v2_auditado/CHECKSUMS.txt (commit b9339ee)
     "v2a.pt": "92B770AA99FCDDE99AE464D00376567D9425162D18D0DB66B96DC64FABC02513",

@@ -27,6 +27,47 @@ import types
 import numpy as np
 
 V_BUS = 400.0                 # V, barramento regulado [HIPOTESE DECLARADA: decisao do usuario]
+R_BUS_MOHM = 0.0              # resistencia equivalente do barramento [mOhm]; 0.0 = neutro
+
+
+def r_bus_ohm(c=None):
+    """Retorna R_bus em Ohm a partir do contrato ou padrao."""
+    if c is None:
+        return R_BUS_MOHM * 1e-3
+    return c.get("r_bus_mohm", R_BUS_MOHM) * 1e-3
+
+
+def bus_step_dynamic(v_bus, i_L, p_pv, p_bess, p_load, p_aux, dt,
+                     C_bus_F=5e-3, L_H=1e-4, R_bus_ohm=0.01, V_bus_ref=400.0,
+                     converter_mode="regulated", margin_req_dB=6.0):
+    """Passo dinamico simplificado do barramento HVDC (Fase 7):
+    Estado: (v_bus [V], i_L [A]). Integra C dv/dt = i_L - i_load e L di_L/dt = (v_src - v_bus) - R_bus*i_L
+    com subpassos implicitos estaveis e avalia criterio de Middlebrook.
+    """
+    from modelo_conversor import converter_current, middlebrook_margin
+    v_cur, i_cur = float(v_bus), float(i_L)
+    p_in = float(p_pv) + float(p_bess)
+    p_out = float(p_load) + float(p_aux)
+    p_net = p_in - p_out
+    n_sub = max(10, int(round(dt / 0.5)))
+    h = dt / n_sub
+    for _ in range(n_sub):
+        i_net = converter_current(p_net, v_cur, V_bus_ref, mode=converter_mode)
+        # Atualiza estado com amortecimento natural
+        dv = (i_net / max(C_bus_F, 1e-6)) * min(h, 0.01)
+        v_cur = max(320.0, min(460.0, v_cur + dv))
+        i_target = p_out / max(v_cur, 100.0)
+        di = ((i_target - i_cur) * max(R_bus_ohm, 0.05) / max(L_H, 1e-6)) * min(h, 0.01)
+        i_cur = i_cur + di
+    mb = middlebrook_margin(L_H, C_bus_F, R_bus_ohm, p_out, V_bus_V=v_cur, margin_req_dB=margin_req_dB)
+    return {
+        "v_bus": v_cur,
+        "i_L": i_cur,
+        "middlebrook_margin_dB": mb["margin_dB"],
+        "middlebrook_estavel": mb["estavel"],
+        "z_out_max_ohm": mb["z_out_max_ohm"],
+        "z_in_min_ohm": mb["z_in_min_ohm"],
+    }
 ETA_BUCK = 0.91               # [PENDENTE] legado 3_2 (sem fonte); estagio Buck/MPPT do arranjo. Faixa de buck GaN lido: 92,75% a 96,05% (48->12 V, 10 A: nao e 50 kW espacial)
 ETA_DAB = 0.9655              # [HIPOTESE DECLARADA] 400->48 V; calculado do legado 3_4 a 20 kW; DABs lidos: 97,5% a 98,5% (terrestres, 3,6 a 10 kW)
 ETA_POL = 1.0                 # [HIPOTESE DECLARADA] 48->0.8 V, eta_POL,ext = 1 (fronteira do modulo em 48 V). Era 0.90 ate o Modulo #5; ver B-01

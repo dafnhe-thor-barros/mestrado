@@ -29,6 +29,116 @@ from modelo_termico import (T0K, SIGMA, T_ORB, T_ECL, IA, Plant, static_drive, _
                             ia_p, ia_f_for_power, size_bess, analytic_orbit, orbit_breaks)
 from contrato_parametros import (A_PL_PROJETO, PROJETO_1P0, LEGADO_2B_0P90, M_PRED_K, M_PRED_K_RC3, M_OOD_MAX_K, OOD_CORTES, DTIP_PRIOR, DTIP_RANGE,
                                  SENSOR_MARGEM_K, sensor_cfg, contract_hash, sha256_file, verify_checkpoint)
+from modelo_bess import apply_n_par_fault, cell_voltage_limits, resolve_life_profile, terminal_fade_factor
+
+FAULT_EVENT_SCHEMA = {
+    "id": str,
+    "t_ini": float,
+    "dur": float,
+    "rampa": float,
+    "alvo": str,
+    "modo": str,   # "set", "scale", "add"
+    "valor": float,
+    "camada": str, # "planta", "sensor", "estimador", "atuador"
+    "ativo": bool,
+}
+
+FAULT_ALVOS_PERMITIDOS = {
+    # planta
+    "albedo", "olr", "G", "beta_deg", "a_pl", "eps", "p_aux", "q_aux",
+    "fade", "r_int_factor", "n_par", "ecap", "eta_dab", "eta_bd",
+    "r_bus_mohm", "f_max", "n_mod", "t_ecl",
+    # sensor
+    "vies_tj", "vies_tr", "stuck_tj",
+    # estimador
+    "ocv_profile",
+}
+
+_PLANT_KEY_MAP = {"albedo": "albedo", "olr": "q_ir", "G": "g_sun", "beta_deg": "beta_deg", "t_ecl": "t_ecl"}
+
+
+def _event_factor(t, t_ini, dur, rampa):
+    """Fator de ativacao do evento: 0 fora, 1 dentro, rampa linear."""
+    if t < t_ini:
+        return 0.0
+    if dur > 0.0 and t >= t_ini + dur:
+        return 0.0
+    if rampa <= 0.0:
+        return 1.0
+    t_ramp_end = t_ini + rampa
+    if t >= t_ramp_end:
+        return 1.0
+    return (t - t_ini) / rampa
+
+
+def apply_fault_events(t, c, cfg, bess=None, sensor_state=None, estimator_state=None, p_true=None):
+    """Aplica eventos de falha no instante t. Retorna (c_mod, bess_mod, sensor_mod, est_mod)."""
+    events = cfg.get("fault_events") if cfg else None
+    if not events:
+        return None, None, None, None
+    c_mod = None
+    bess_mod = None
+    sensor_mod = None
+    est_mod = None
+    for ev in events:
+        if not ev.get("ativo", True):
+            continue
+        f = _event_factor(t, ev["t_ini"], ev.get("dur", 0.0), ev.get("rampa", 0.0))
+        if f <= 0.0:
+            continue
+        alvo = ev["alvo"]
+        modo = ev["modo"]
+        valor = ev["valor"]
+        camada = ev.get("camada", "planta")
+        if modo == "set":
+            v_eff = valor
+        elif modo == "scale":
+            v_eff = 1.0 + f * (valor - 1.0)
+        elif modo == "add":
+            v_eff = f * valor
+        else:
+            continue
+        if camada == "planta":
+            if c_mod is None:
+                c_mod = dict(c)
+            if alvo == "n_par" and bess is not None:
+                if bess_mod is None:
+                    bess_mod = dict(bess)
+                bess_mod = apply_n_par_fault(bess_mod, int(round(v_eff)))
+            elif alvo in _PLANT_KEY_MAP and alvo not in c_mod:
+                pk = _PLANT_KEY_MAP[alvo]
+                ant = p_true[pk] if (p_true is not None and pk in p_true) else None
+                if modo == "set":
+                    c_mod[alvo] = v_eff
+                elif modo == "scale" and ant is not None:
+                    c_mod[alvo] = ant * v_eff
+                elif modo == "add" and ant is not None:
+                    c_mod[alvo] = ant + v_eff
+            else:
+                if alvo not in c_mod:
+                    continue
+                ant = c_mod[alvo]
+                if modo == "set":
+                    c_mod[alvo] = v_eff
+                elif modo == "scale":
+                    c_mod[alvo] = ant * v_eff
+                elif modo == "add":
+                    c_mod[alvo] = ant + v_eff
+        elif camada == "sensor":
+            if sensor_mod is None:
+                sensor_mod = {} if sensor_state is None else dict(sensor_state)
+            if modo == "set":
+                sensor_mod[alvo] = v_eff
+            elif modo == "add":
+                sensor_mod[alvo] = sensor_mod.get(alvo, 0.0) + v_eff
+            elif modo == "scale":
+                sensor_mod[alvo] = sensor_mod.get(alvo, 1.0) * v_eff
+        elif camada == "estimador":
+            if est_mod is None:
+                est_mod = {} if estimator_state is None else dict(estimator_state)
+            if modo == "set":
+                est_mod[alvo] = v_eff
+    return c_mod, bess_mod, sensor_mod, est_mod
 
 
 _TB = 1e-6   # tolerancia de fronteira de orbita [s]: os instantes da malha de eventos sao arredondados a 1e-6 s (run_closed_loop), entao a tolerancia tem de ser >= 5e-7
@@ -87,6 +197,11 @@ def _bess_kw(c):
 
 def battery_for(c):
     s = size_bess(T_ECL, T_ORB, 18000.0, **_bess_kw(c))
+    cyc = float(c.get("cycles_equivalent", 0.0))
+    lp = c.get("life_profile")
+    if cyc > 0.0:
+        cap_rem, _ = terminal_fade_factor(cyc, life_profile=lp)
+        return s, s["n_cells"] * c["e_cell"] * cap_rem
     return s, s["n_cells"] * c["e_cell"] * (1.0 - c["fade"])
 
 
@@ -117,8 +232,11 @@ def bus_step(c, pv_out, p_ti, dt, E, ecap, floor):
     Retorna a TI efetivamente servida (reduzida se o BESS nao cobre), o calor externo ao no (q_rest) e o residuo de balanco."""
     chain = c["eta_dab"] * c["eta_pol"]
     l_req = p_ti / chain + c["p_aux"]
+    r_bus = c.get("r_bus_mohm", 0.0) * 1e-3
+    v_bus = c.get("v_bus", 400.0)
+    p_bus_loss = r_bus * (l_req / v_bus) ** 2 if r_bus > 0.0 else 0.0
     pv_bus = c["eta_buck"] * pv_out
-    net = pv_bus - l_req
+    net = pv_bus - (l_req + p_bus_loss)
     e_max, e_min = c["soc_max"] * ecap, floor * ecap
     ti, chem_in, chem_out, q_bd, q_bat = p_ti, 0.0, 0.0, 0.0, 0.0
     aux = c["p_aux"]      # AUDITORIA: com o BESS no piso e PV insuficiente, a carga auxiliar tambem cai (antes: resid = P_aux, energia criada do nada)
@@ -128,25 +246,31 @@ def bus_step(c, pv_out, p_ti, dt, E, ecap, floor):
         s = c["eta_bd"] * to_bat
         chem_in = c["eta_ch"] * s
         q_bd, q_bat = to_bat - s, s - chem_in
-        used_bus = l_req + to_bat
+        used_bus = l_req + p_bus_loss + to_bat
     else:
         avail = max(0.0, E - e_min) * 3600.0 / dt
         deficit = -net
         dmax = avail * c["eta_dis"] * c["eta_bd"]
         if deficit > dmax:
             deficit = dmax
-            aux = min(aux, pv_bus + deficit)
-            ti = max(0.0, (pv_bus + deficit - aux) * chain)
+            p_tot = pv_bus + deficit
+            if p_tot < p_bus_loss:
+                p_bus_loss = p_tot
+                aux, ti = 0.0, 0.0
+            else:
+                p_avail = p_tot - p_bus_loss
+                aux = min(aux, p_avail)
+                ti = max(0.0, (p_avail - aux) * chain)
         s = deficit / c["eta_bd"]
         chem_out = s / c["eta_dis"]
         q_bd, q_bat = s - deficit, chem_out - s
         used_bus = pv_bus
     used_out = used_bus / c["eta_buck"]
     q_buck = used_out - used_bus
-    q_rest = c["q_aux"] * aux / c["p_aux"] + q_buck + q_bd + (q_bat if c["bat_losses_in_qrest"] else 0.0)
-    resid = used_out - (q_buck + ti / chain + aux + q_bd + q_bat + chem_in - chem_out)
+    q_rest = c["q_aux"] * aux / c["p_aux"] + q_buck + q_bd + (q_bat if c["bat_losses_in_qrest"] else 0.0) + p_bus_loss
+    resid = used_out - (q_buck + ti / chain + aux + p_bus_loss + q_bd + q_bat + chem_in - chem_out)
     return {"ti": ti, "E": E + (chem_in - chem_out) * dt / 3600.0, "q_rest": q_rest, "used_out": used_out,
-            "curtail": pv_out - used_out, "resid": resid,
+            "curtail": pv_out - used_out, "resid": resid, "p_bus_loss_W": p_bus_loss,
             "aux_demanded_W": c["p_aux"], "aux_served_W": aux, "aux_shed_W": max(0.0, c["p_aux"] - aux)}
 
 
@@ -570,12 +694,40 @@ def run_closed_loop(cfg):
     sens = Sensors(cfg.get("sensors") or sensor_cfg("ideal"), cfg.get("seed", 0))
     ctrl = Controller(cfg, c, p_nom, a_pl, ecap)
     dem = cfg.get("demand")
-    ev = [0.0, t_end] + [x for x in np.arange(0.0, t_end, dtc)] + [b for b in orbit_breaks(p_true, int(t_end / T) + 2) if b < t_end] + [x for x in cfg.get("event_times", ()) if 0.0 < x < t_end]
+    ev = [0.0, t_end]
+    ev += [x for x in np.arange(0.0, t_end, dtc)]
+    ev += [b for b in orbit_breaks(p_true, int(t_end / T) + 2) if b < t_end]
+    ev += [x for x in cfg.get("event_times", ()) if 0.0 < x < t_end]
+    # FASE 4: adicionar instantes dos eventos de falha
+    for fev in cfg.get("fault_events", ()):
+        if fev.get("ativo", True):
+            ev_t0 = fev["t_ini"]
+            ev_t1 = ev_t0 + fev.get("rampa", 0.0)
+            ev_t2 = ev_t0 + fev.get("dur", 0.0)
+            for et in (ev_t0, ev_t1, ev_t2):
+                if 0.0 < et < t_end:
+                    ev.append(et)
     ev = sorted(set(round(float(x), 6) for x in ev))
     ctrl.push(0.0, *sens.read(y[0], y[1]))
     rec = {k: [] for k in ("t", "h", "tj", "tr", "tt", "soc", "f", "p_ti", "pv_used", "shed", "aux_shed")}
     f_cmd, max_res, sum_abs, steps = c["f_max"], 0.0, 0.0, 0
     bres = 0.0
+    p_bus_loss_max = 0.0
+    v_cell_min, v_cell_max = float("inf"), float("-inf")
+    has_ocv = c.get("ocv_profile") is not None
+    dyn_bus = c.get("bus_model", "static") == "dynamic"
+    v_bus_cur = float(c.get("V_bus_ref_V", 400.0))
+    i_L_cur = 0.0
+    v_bus_min, v_bus_max = v_bus_cur, v_bus_cur
+    mb_min_dB = float("inf")
+    use_const = bool(c.get("use_constellation", False))
+    oisl_net = None
+    alpha_hist = []
+    if use_const:
+        from modelo_constelacao import OISLNetwork, offload_decision
+        oisl_net = OISLNetwork()
+    if dyn_bus:
+        from modelo_barramento import bus_step_dynamic
     for a, b in zip(ev[:-1], ev[1:]):
         is_ctrl = abs(a / dtc - round(a / dtc)) < 1e-9
         f_dem = float(dem(a + 1e-6)) if dem else c["f_max"]
@@ -585,24 +737,76 @@ def run_closed_loop(cfg):
         for i in range(ns):
             ta, tb = a + i * h, a + (i + 1) * h
             tm = 0.5 * (ta + tb)
-            f_dem = float(dem(tm)) if dem else c["f_max"]
-            f_set = float(min(max(min(f_cmd, f_dem), c["f_min"]), c["f_max"]))
-            ecl = env_eclipse(tm, p_true)
+            c_t, bess_t, sensor_t, est_t = apply_fault_events(tm, c, cfg, bess=s_bess, p_true=p_true)
+            c_step = c_t if c_t is not None else c
+            if dyn_bus:
+                c_step = dict(c_step, v_bus=v_bus_cur)
+            p_step = p_true
+            if c_t is not None:
+                p_over = {_PLANT_KEY_MAP[k]: c_t[k] for k in _PLANT_KEY_MAP if k in c_t}
+                if p_over:
+                    p_step = dict(p_true, **p_over)
+            f_dem = float(dem(tm)) if dem else c_step["f_max"]
+            ecl = env_eclipse(tm, p_step)
             tjc = y[0] - T0K
-            p_req = n * ia_p(f_set, tjc)[0]
-            bs = bus_step(c, 0.0 if ecl else c["p_pv"], p_req, h, E, ecap, ctrl.floor)
+            alpha_local = 1.0
+            if use_const:
+                od = offload_decision({"soc": E / ecap, "tj_c": tjc, "in_eclipse": ecl}, oisl_net.nodes, c_step["w_s"], tm, T, p_step["t_ecl"])
+                alpha_local = od["alpha_local"]
+                alpha_hist.append(alpha_local)
+            f_set = float(min(max(min(f_cmd, f_dem), c_step["f_min"]), c_step["f_max"]))
+            p_req = alpha_local * n * ia_p(f_set, tjc)[0]
+            bs = bus_step(c_step, 0.0 if ecl else c_step["p_pv"], p_req, h, E, ecap, ctrl.floor)
+            if dyn_bus:
+                p_bess_net = (E - bs["E"]) * 3600.0 / max(h, 1e-9)
+                dyn = bus_step_dynamic(
+                    v_bus_cur, i_L_cur, bs["used_out"] * c_step["eta_buck"], p_bess_net,
+                    bs["ti"] / (c_step["eta_dab"] * c_step["eta_pol"]), bs["aux_served_W"], h,
+                    C_bus_F=c_step.get("C_bus_F", 5e-3), L_H=c_step.get("L_H", 1e-4),
+                    R_bus_ohm=c_step.get("r_bus_mohm", 10.0) * 1e-3, V_bus_ref=c_step.get("V_bus_ref_V", 400.0),
+                    converter_mode=c_step.get("converter_mode", "regulated"),
+                    margin_req_dB=c_step.get("middlebrook_margin_dB", 6.0),
+                )
+                v_bus_cur, i_L_cur = dyn["v_bus"], dyn["i_L"]
+                v_bus_min = min(v_bus_min, v_bus_cur)
+                v_bus_max = max(v_bus_max, v_bus_cur)
+                mb_min_dB = min(mb_min_dB, dyn["middlebrook_margin_dB"])
             bres = max(bres, abs(bs["resid"]))
+            p_bus_loss_max = max(p_bus_loss_max, bs["p_bus_loss_W"])
             f_eff = f_set if bs["ti"] >= p_req - 1e-6 else float(ia_f_for_power(bs["ti"] / n, tjc)[0])
-            d = {"f": f_eff, "q_abs": env_q_abs(tm, p_true), "q_rest": bs["q_rest"]}
+            d = {"f": f_eff, "q_abs": env_q_abs(tm, p_step), "q_rest": bs["q_rest"]}
             y, res, fabs, its = advance(pl, y, ta, tb, d, 0.5, i == 0)
             E = bs["E"]
+            if has_ocv or (est_t is not None and "ocv_profile" in est_t):
+                ocv_p = est_t["ocv_profile"] if (est_t and "ocv_profile" in est_t) else c_step.get("ocv_profile")
+                _, r_fac = resolve_life_profile(c_step) if "r_int_factor" in c_step else (c_step["fade"], 1.0)
+                r_eff = c_step.get("r_int_mohm", 0.0) * r_fac
+                _, v_term = cell_voltage_limits(E, ecap, ocv_p, i_cell=0.0, r_int_mohm=r_eff)
+                v_cell_min = min(v_cell_min, v_term)
+                v_cell_max = max(v_cell_max, v_term)
             max_res, sum_abs, steps = max(max_res, abs(res)), sum_abs + fabs, steps + 1
-            ctrl.push(tb, *sens.read(y[0], y[1]))
+            tj_m, tr_m = sens.read(y[0], y[1])
+            if sensor_t is not None:
+                if "vies_tj" in sensor_t:
+                    tj_m += sensor_t["vies_tj"]
+                if "vies_tr" in sensor_t:
+                    tr_m += sensor_t["vies_tr"]
+                if "stuck_tj" in sensor_t:
+                    tj_m = sensor_t["stuck_tj"]
+            ctrl.push(tb, tj_m, tr_m)
             for k, v in (("t", tb), ("h", h), ("tj", y[0]), ("tr", y[1]), ("tt", y[-1]), ("soc", E / ecap), ("f", f_eff), ("p_ti", bs["ti"]),
                          ("pv_used", bs["used_out"]), ("shed", max(0.0, p_req - bs["ti"])), ("aux_shed", bs["aux_shed_W"])):
                 rec[k].append(float(v))
     out = summarize(c, rec, ecap, T, t_end, ctrl, soc0, max_res, sum_abs / max(steps, 1))
     out["n_cells"], out["ecap_Wh"], out["bus_resid_W"] = s_bess["n_cells"], ecap, bres
+    out["p_bus_loss_max_W"] = p_bus_loss_max
+    if v_cell_min <= v_cell_max:
+        out["V_cell_min"], out["V_cell_max"] = v_cell_min, v_cell_max
+    if dyn_bus:
+        out["v_bus_min"], out["v_bus_max"] = v_bus_min, v_bus_max
+        out["middlebrook_margin_min_dB"] = mb_min_dB
+    if use_const and alpha_hist:
+        out["alpha_local_mean"] = float(np.mean(alpha_hist))
     if cfg.get("series"):
         out["series"] = rec
     return out
@@ -883,3 +1087,10 @@ def main(argv=None):
 
 if __name__ == "__main__":
     main()
+
+
+# Bibliografia Fase 3
+# [1] J. W. Kolar, J. Biela e S. Waffler, "Performance Trends and Limitations of Power Electronic Systems,"
+#     Proc. CIPS, 2010 (citado no prompt como "Electronic Power Conversion - Trends and Next Generation", PCM Europe 2010).
+# [2] D. M. Divan, "HVDC Power Conversion for Future Microgrids," IEEE Trans. Ind. Electron., 2019 (CONFERIR: titulo nao localizado no IEEE Xplore).
+# [3] Datasheet Saft VES16 (108S, HVDC bus 400 V) -- local em bibliografia/fontes_rodada3/Saft_VES16_datasheet.pdf.
