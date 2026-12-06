@@ -200,3 +200,57 @@ Para transparência metodológica, registram-se explicitamente as seguintes limi
     \item \textbf{Decisões inviáveis e ausência de estimação online de $R_{int}$:} sob ruído/viés de sensor ou $R_{int}$ elevado, a leitura atual de $T_j$ pode ultrapassar $T_{j,\max} - m_T$, acionando decisões inviáveis ($38.070$ ocorrências no RC3 e $41.283$ na PINN ao longo das 1.728 execuções de 20 órbitas, concentradas majoritariamente no bloco de perturbações — $14{,}53\%$ das decisões em \texttt{pert} contra $1{,}05\%$ em \texttt{nominal} e $0{,}00\%$ em \texttt{burst} — com recuo seguro para $f_{\min}$ por um passo). Como o preditor não atualiza $R_{int}$ em tempo real, perturbações severas na resistência interna degradam a proteção térmica (P2).
     \item \textbf{Proxy de vazão e bateria idealizada:} a vazão útil é aproximada pela frequência normalizada $f/f_{\max}$ (sem modelar gargalos de memória), e o BESS é representado por balanço energético químico em $[0{,}70,\; 0{,}95]$, sem curva eletroquímica de tensão terminal.
 \end{enumerate}
+
+
+\subsection{Análise FMECA, Barramento Dinâmico (Middlebrook) e Validação DeepXDE}
+\label{sec:fmeca_v7v8}
+
+Para avaliar a robustez da malha fechada sob degradações e falhas temporais, executou-se uma matriz FMECA de 12 cenários (\texttt{F1}--\texttt{F12}) abrangendo eclipse estendido ($t_{\text{ecl}}=2.400\text{ s}$), aumento de albedo ($+20\%$), perda de área de radiador ($-20\%$), abertura de \textit{string} do BESS ($n_{\text{par}}: 19 \to 18$), aumento de $10\times$ na resistência do barramento ($R_{\text{bus}}$), viés e travamento de sensor $T_j$, erro otimista de perfil OCV, perda de módulos de IA ($100 \to 90$), falha parcial de arranjo fotovoltaico ($-30\%$), degradação de conversores e falha composta. A Figura~\ref{fig:fmeca_v7v8} resume a taxa de aprovação por arquitetura.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.82\textwidth]{figuras/fig_4_6_fmeca_v7v8_aprovacao.png}
+    \caption{Taxa de aprovação FMECA (\texttt{F1}--\texttt{F12}) entre barramento estático, dinâmico (regulado e MPPT) e com \textit{offload} OISL.}
+    \label{fig:fmeca_v7v8}
+\end{figure}
+
+Com barramento dinâmico regulado ($C_{\text{bus}}=5\text{ mF}$, $L=100\;\mu\text{H}$, $V_{\text{ref}}=400\text{ V}$), o critério de estabilidade de Middlebrook manteve margem mínima de $20{,}06\text{ dB}$ ($22{,}47\text{ dB}$ em modo MPPT), muito acima do limiar de $6\text{ dB}$ ($|Z_{\text{out}}/Z_{\text{in}}| \le 0{,}5$). A habilitação do \textit{offload} via OISL elevou a aprovação FMECA de $10/12$ para $11/12$ cenários, mitigando integralmente a falha parcial de arranjo PV (\texttt{F10}: corte auxiliar reduzido de $9{,}97\text{ Wh}$ para $0{,}00\text{ Wh}$).
+
+Adicionalmente, validou-se o backend alternativo em DeepXDE (\texttt{v1.15.1}, \textit{backend} PyTorch), alcançando erro relativo L2 de $4{,}73\%$ frente à referência sintética (Figura~\ref{fig:deepxde_vs_pt}), confirmando sua viabilidade como alternativa ao PyTorch puro.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.78\textwidth]{figuras/fig_4_7_deepxde_vs_pytorch.png}
+    \caption{Comparação de predição de $T_j$ entre PyTorch puro e DeepXDE nativo.}
+    \label{fig:deepxde_vs_pt}
+\end{figure}
+
+\subsection{Campanha Estatística Final (Cofre v8: 50 Sementes $\times$ 30 Órbitas)}
+\label{sec:cofre_v8_final}
+
+Após a recalibração da margem do preditor RC3 ($M_{\text{pred,RC3,v8}} = 1{,}50\text{ K}$) na gaveta de calibração (sementes 500--501) e validação na gaveta de desenvolvimento (10--12), executou-se a campanha definitiva na gaveta cofre (sementes 1000--1049, 30 órbitas por execução, cenário \textit{burst} com sensor calibrado), totalizando $6.000$ órbitas simuladas. A Tabela~\ref{tab:cofre_v8_final} e a Figura~\ref{fig:cofre_v8_final} consolidam os resultados.
+
+\begin{table}[htbp]
+    \centering
+    \caption{Resultados do Cofre Final v8 (50 sementes $\times$ 30 órbitas, cenário \textit{burst}, sensor calibrado).}
+    \label{tab:cofre_v8_final}
+    \begin{tabular}{lccccc}
+        \hline
+        Controlador & $E_{\text{TI}}/\text{órb}$ [Wh] & $\text{SoC}_{\min}$ & $T_{j,\max}$ [$^\circ\text{C}$] & Ciclos eq./ano & $\alpha_{\text{local}}$ \\
+        \hline
+        \texttt{R} (reativo) & $32.174{,}5 \pm 194{,}3$ & $0{,}7000$ & $73{,}91$ & $1.241{,}5$ & $1{,}000$ \\
+        \texttt{TEMS\_RC3\_v3} & $32.179{,}6 \pm 194{,}9$ & $0{,}7000$ & $74{,}31$ & $1.241{,}5$ & $1{,}000$ \\
+        \texttt{TEMS\_RC3\_v8} & $32.179{,}6 \pm 194{,}9$ & $0{,}7000$ & $74{,}31$ & $1.241{,}5$ & $1{,}000$ \\
+        \texttt{TEMS\_RC3\_v8\_OISL} & $31.064{,}6 \pm 198{,}7$ & $0{,}7400$ & $74{,}24$ & $995{,}7$ & $0{,}959$ \\
+        \hline
+    \end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.88\textwidth]{figuras/fig_4_5_cofre_v8_final.png}
+    \caption{Comparativo estatístico do Cofre Final v8 (50 sementes $\times$ 30 órbitas, IC 95\%): energia útil por órbita, corte auxiliar e ciclos equivalentes anuais do BESS.}
+    \label{fig:cofre_v8_final}
+\end{figure}
+
+Em comparação pareada contra o controlador reativo \texttt{R}, o \texttt{TEMS\_RC3\_v8} isolado apresentou ganho marginal de $+5{,}12 \pm 0{,}79\text{ Wh/órb}$ ($+0{,}02\%$, $p = 1{,}92 \times 10^{-17}$), uma vez que o espaço de ações local é limitado pela frequência mínima e pelo teto energético. Em contrapartida, ao habilitar a coordenação estatística da constelação $20+2$ via OISL (\texttt{TEMS\_RC3\_v8\_OISL}), transferindo em média $4{,}1\%$ da carga computacional para nós em insolação ($\alpha_{\text{local}} = 0{,}959$), obteve-se redução de $-245{,}8 \pm 0{,}73\text{ ciclos/ano}$ ($-19{,}80\%$, $p = 7{,}3 \times 10^{-99}$) no desgaste do BESS e elevação de $+0{,}0433 \pm 0{,}0005$ no $\text{SoC}_{\min}$ ($+6{,}18\%$, $p = 2{,}39 \times 10^{-70}$), mantendo zero violações térmicas ($t_{>80^\circ\text{C}} = 0{,}0\text{ s}$) e zero corte de carga auxiliar em todas as 50 sementes.

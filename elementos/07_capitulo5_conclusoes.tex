@@ -50,3 +50,16 @@ Com base diretamente nas limitações identificadas nos resultados experimentais
     \item \textbf{Co-Design de Controle Multivariável e Escalonamento via OISL:} expandir o TEMS de variável única (DVFS) para controle conjunto de frequência, desligamento seletivo de módulos e migração de cargas de IA entre satélites da constelação via enlaces ópticos inter-satélites (OISL) durante eclipses ou anomalias térmicas.
     \item \textbf{Validação Experimental em Câmara de Termovácuo (TVAC):} construir bancada em escala reduzida com aquecedores controlados por DVFS, sensores RTD/diodo com ruído real e radiador em vácuo para calibrar experimentalmente $R_{int}$, $C_{mod}$, $c_a$ e as propriedades termo-ópticas ($\alpha_s$, $\varepsilon$) fora do regime puramente simulado.
 \end{enumerate}
+
+
+\subsection{Síntese dos Resultados Pós-Auditoria e Roteiro de Validação Experimental (TVAC)}
+\label{sec:conclusoes_tvac}
+
+A campanha definitiva do Cofre Final v8 ($50$ sementes $\times$ $30$ órbitas) demonstrou quantitativamente que, embora o TEMS-DVFS em nó isolado entregue ganhos marginais frente ao controlador reativo ($+0{,}02\%$ em energia computacional útil no cenário \textit{burst}), a integração com a constelação $20+2$ via OISL destrava o potencial preditivo da arquitetura: redução de $19{,}80\%$ nos ciclos equivalentes anuais do BESS ($1.241{,}5 \to 995{,}7\text{ ciclos/ano}$), aumento de $+6{,}18\%$ no $\text{SoC}_{\min}$ operacional e mitigação completa da falha parcial fotovoltaica (\texttt{F10}) na análise FMECA ($11/12$ cenários aprovados), mantendo margem de estabilidade de Middlebrook superior a $20\text{ dB}$ no barramento dinâmico.
+
+Como transição natural da validação \textit{in silico} para qualificação de voo, propõe-se como trabalho futuro imediato o seguinte roteiro em câmara termo-vácuo (TVAC):
+\begin{enumerate}
+    \item \textbf{Ensaios térmicos em TVAC:} instrumentação de módulo representativo com termopares em junção, coletor e aleta sob ciclos orbitais simulados de $5.801\text{ s}$, visando erro RMS de predição $\le 1{,}0\text{ K}$ e zero violações acima de $80\,^\circ\text{C}$;
+    \item \textbf{Caracterização eletroquímica do BESS:} ensaios de espectroscopia de impedância (EIS) e curvas $V(\text{SoC})$ em células Saft VES16 a $+10\,^\circ\text{C}$, $+20\,^\circ\text{C}$ e $+30\,^\circ\text{C}$ para calibração experimental de $R_{\text{int}}(T, \text{SoC}, N_{\text{ciclos}})$;
+    \item \textbf{Hardware-in-the-Loop (HIL):} embarque do controlador TEMS (RC3 e DeepXDE/PINN) em plataforma de tempo real para verificação de latência determinística ($\le 500\text{ ms} \ll \Delta t_{\text{ctrl}} = 30\text{ s}$) sob falhas injetadas de sensor (\texttt{F6}/\texttt{F7}).
+\end{enumerate}

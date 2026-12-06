@@ -1,0 +1,123 @@
+{
+  "vida_util": [
+    {
+      "controlador": "R (reativo)",
+      "ciclos_eq_ano": 1331.2,
+      "reducao_ciclos_pct": 0.0,
+      "soc_min": 0.7
+    },
+    {
+      "controlador": "TEMS_RC3 v3 (local)",
+      "ciclos_eq_ano": 1331.2,
+      "reducao_ciclos_pct": 0.0,
+      "soc_min": 0.7
+    },
+    {
+      "controlador": "TEMS_RC3 + OISL (v8)",
+      "ciclos_eq_ano": 1121.2,
+      "reducao_ciclos_pct": 15.78,
+      "soc_min": 0.7394
+    }
+  ],
+  "falhas": [
+    {
+      "cenario": "F1_eclipse_2400s",
+      "controlador": "R",
+      "aux_shed_Wh": 1054.167,
+      "tj_max_C": 78.79,
+      "soc_min": 0.7
+    },
+    {
+      "cenario": "F1_eclipse_2400s",
+      "controlador": "TEMS_v3",
+      "aux_shed_Wh": 1054.167,
+      "tj_max_C": 78.79,
+      "soc_min": 0.7
+    },
+    {
+      "cenario": "F1_eclipse_2400s",
+      "controlador": "TEMS+OISL",
+      "aux_shed_Wh": 491.491,
+      "tj_max_C": 79.26,
+      "soc_min": 0.7
+    },
+    {
+      "cenario": "F10_pv_-30pct",
+      "controlador": "R",
+      "aux_shed_Wh": 9.968,
+      "tj_max_C": 79.1,
+      "soc_min": 0.7
+    },
+    {
+      "cenario": "F10_pv_-30pct",
+      "controlador": "TEMS_v3",
+      "aux_shed_Wh": 9.968,
+      "tj_max_C": 79.48,
+      "soc_min": 0.7
+    },
+    {
+      "cenario": "F10_pv_-30pct",
+      "controlador": "TEMS+OISL",
+      "aux_shed_Wh": 0.0,
+      "tj_max_C": 79.49,
+      "soc_min": 0.7358
+    }
+  ],
+  "latencia_throughput": [
+    {
+      "controlador": "R (reativo)",
+      "latency_ms": 0.29,
+      "throughput_GOPS": 55365534.8,
+      "tokens_per_second": 395468.1,
+      "efficiency_GOPS_per_W": 1617.89
+    },
+    {
+      "controlador": "TEMS_RC3 v3",
+      "latency_ms": 81.513,
+      "throughput_GOPS": 55373926.8,
+      "tokens_per_second": 395528.0,
+      "efficiency_GOPS_per_W": 1617.59
+    },
+    {
+      "controlador": "TEMS+OISL (local)",
+      "latency_ms": 83.616,
+      "throughput_GOPS": 56873338.3,
+      "tokens_per_second": 406238.1,
+      "efficiency_GOPS_per_W": 1802.05
+    }
+  ],
+  "coordenacao": [
+    {
+      "controlador": "R (reativo)",
+      "ti_Wh_burst": 64816.19,
+      "tj_max_C": 53.41,
+      "alpha_local_mean": 1.0,
+      "aux_shed_Wh": 0.0
+    },
+    {
+      "controlador": "TEMS_RC3 v3",
+      "ti_Wh_burst": 64816.19,
+      "tj_max_C": 53.41,
+      "alpha_local_mean": 1.0,
+      "aux_shed_Wh": 0.0
+    },
+    {
+      "controlador": "TEMS+OISL (v8)",
+      "ti_Wh_burst": 62781.0,
+      "tj_max_C": 53.82,
+      "alpha_local_mean": 0.958,
+      "aux_shed_Wh": 0.0
+    }
+  ],
+  "falha_no_constelacao": {
+    "failed_node_id": 3,
+    "activated_spare": 20,
+    "n_available_nodes": 21
+  },
+  "oisl_10GB": {
+    "energy_Wh": 0.09777777777777778,
+    "latency_s": 0.8066712819039631,
+    "t_tx_s": 0.8,
+    "t_prop_s": 0.006671281903963041
+  }
+}

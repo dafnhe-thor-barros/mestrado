@@ -1,0 +1,38 @@
+{
+  "R": {
+    "ti_Wh_mean": 97363.10622461146,
+    "ti_Wh_std": 1349.935171681291,
+    "aux_shed_Wh_total": 0.0,
+    "soc_min": 0.7,
+    "tj_max_C": 56.39696691629092,
+    "t_above_80_s": 0.0,
+    "V_cell_min": 3.773,
+    "V_cell_max": 4.02,
+    "p_bus_loss_max_W": 96.51893793032285,
+    "alpha_local_mean": 1.0
+  },
+  "TEMS_RC3_v3": {
+    "ti_Wh_mean": 97406.35487059313,
+    "ti_Wh_std": 1350.5489315178747,
+    "aux_shed_Wh_total": 0.0,
+    "soc_min": 0.7,
+    "tj_max_C": 56.80264050840083,
+    "t_above_80_s": 0.0,
+    "V_cell_min": 3.773,
+    "V_cell_max": 4.02,
+    "p_bus_loss_max_W": 96.72633753312618,
+    "alpha_local_mean": 1.0
+  },
+  "TEMS_RC3_OISL_v8": {
+    "ti_Wh_mean": 94069.24480355333,
+    "ti_Wh_std": 1314.3226050792878,
+    "aux_shed_Wh_total": 0.0,
+    "soc_min": 0.7511537579867532,
+    "tj_max_C": 55.43861183104843,
+    "t_above_80_s": 0.0,
+    "V_cell_min": 3.820049015215371,
+    "V_cell_max": 4.02,
+    "p_bus_loss_max_W": 96.03694213973095,
+    "alpha_local_mean": 0.9601187163791506
+  }
+}
