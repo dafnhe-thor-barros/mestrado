@@ -35,7 +35,7 @@ Desenvolver, parametrizar e avaliar computacionalmente (\textit{in silico}) um s
 
 \subsubsection{Objetivos Específicos}
 
-\noindent\textbf{Objetivos específicos até a qualificação (em conformidade com o Art. 75 do Regulamento ProPECAut):}
+\noindent\textbf{Objetivos específicos até a qualificação:}
 \begin{enumerate}[label=\arabic*.]
     \item Realizar levantamento bibliográfico sistemático e taxonômico sobre arquiteturas de data centers orbitais, transferência de calor radiativa no vácuo, balanço de potência espacial, Redes Neurais Informadas pela Física (PINNs) e algoritmos de controle térmico-energético para cargas de IA.
     \item Modelar o balanço macro de suprimento energético orbital de um nó satelital de $50\text{ kW}$, integrando o arranjo fotovoltaico multijunção sob espectro AM0 ($1361\text{ W/m}^2$) e o rendimento dos estágios de conversão estática CC-CC em nitreto de gálio (GaN).
@@ -43,7 +43,7 @@ Desenvolver, parametrizar e avaliar computacionalmente (\textit{in silico}) um s
     \item Modelar a dinâmica eletrotérmica de consumo e geração de calor dos processadores de inteligência artificial ($P_{chip} = \alpha C V_{dd}^2 f_{clk} + V_{dd} I_{leak}$), conectando diretamente a demanda computacional à injeção térmica na estrutura.
 \end{enumerate}
 
-\noindent\textbf{Objetivos específicos até a defesa final (em conformidade com os Arts. 70 e 79 do Regulamento ProPECAut):}
+\noindent\textbf{Objetivos específicos até a defesa final:}
 \begin{enumerate}[label=\arabic*., resume]
     \item Modelar a física de dissipação de calor no vácuo (condução estrutural acoplada à radiação de Stefan-Boltzmann) e desenvolver um modelo substituto preditivo baseado em Redes Neurais Informadas pela Física (PINNs) em PyTorch, avaliando sua exatidão numérica e sua latência de inferência isolada ($<5\text{ ms}$ em CPU de servidor de uso geral, sem validação em hardware de voo).
     \item Projetar e implementar o algoritmo de controle preditivo em malha fechada do Sistema de Gerenciamento Térmico-Energético (\textit{Thermal-Energy Management System} -- TEMS), utilizando predições térmicas (modelo concentrado RC3 ou PINN) para modular a frequência comum de relógio (DVFS) sob o limite $T_j \le 80^\circ\text{C}$ e o teto energético de $SoC$ (posicionando o escalonamento de tarefas de IA e a alocação heterogênea de módulos como trabalhos futuros).
@@ -72,9 +72,9 @@ Adicionalmente, para assegurar perenidade documental àqueles que consultarem a 
 O detalhamento metodológico segue a resolução estrita de cada objetivo específico, estruturado sobre os cinco pilares centrais da dissertação:
 
 \begin{itemize}[leftmargin=*]
-    \item \textbf{Objetivo Específico 1 (Revisão Bibliográfica Sistemática):} Aplicação do protocolo PRISMA para levantamento e taxonomia nas bases IEEE Xplore, ScienceDirect, ACM Digital Library e AIAA Aerospace Research Central (2015 a 2026), consolidando o estado da arte em data centers orbitais, dissipação radiativa no vácuo, PINNs e controle térmico-energético.
+    \item \textbf{Objetivo Específico 1 (Revisão Bibliográfica Sistemática):} Realizar revisão sistemática da literatura segundo o protocolo PRISMA 2020, com protocolo registrado, buscas nas bases IEEE Xplore, ScienceDirect, ACM Digital Library e AIAA ARC, janela 2015--2026 e triagem em duas etapas, complementada por fontes fora das bases (preprints, normas e \textit{snowballing}), para mapear o estado da arte e a lacuna em gerenciamento térmico-energético de data centers orbitais (com atualização da busca sistemática e reavaliação da lacuna científica prevista até a defesa final).
     
-    \item \textbf{Objetivo Específico 2 (Balanço de Suprimento Solar e Distribuição HVDC):} Modelagem consolidada do gerador fotovoltaico multijunção ($\text{GaInP}/\text{GaAs}/\text{Ge}$) sob irradiância extraterrestre AM0 ($1361\text{ W/m}^2$) e acoplamento ao barramento primário HVDC ($400\text{ V} \rightarrow 48\text{ V} \rightarrow 0{,}8\text{ V}$) com modelagem de eficiência dos conversores estáticos em GaN ($\eta \approx 98\%$).
+    \item \textbf{Objetivo Específico 2 (Balanço de Suprimento Solar e Distribuição HVDC):} Modelagem consolidada do gerador fotovoltaico multijunção ($\text{GaInP}/\text{GaAs}/\text{Ge}$) sob irradiância extraterrestre AM0 ($1361\text{ W/m}^2$) e acoplamento ao barramento primário HVDC ($400\text{ V} \rightarrow 48\text{ V} \rightarrow 0{,}8\text{ V}$) com modelagem de eficiência dos conversores estáticos ($\eta_{\text{buck}} = 0{,}91$ e $\eta_{\text{dab}} = 0{,}9655$).
     
     \item \textbf{Objetivo Específico 3 (Dinâmica Macro do Armazenamento Eletroquímico -- BESS):} Equacionamento do balanço energético de carga e descarga do banco de baterias ao longo da órbita heliossíncrona (SSO \textit{dawn-dusk}) e comparativa LEO, monitorando o Estado de Carga ($SoC$) sob restrições de profundidade de descarga ($DoD \le 20\text{--}30\%$).
     
