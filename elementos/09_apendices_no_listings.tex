@@ -56,6 +56,8 @@ Sensores ($T_{raiz}$ RTD; $T_j$ diodo) & $\sigma=0{,}05$ ($\pm 0{,}25$); $\sigma
 \subsection*{APÊNDICE B -- Catálogo de Módulos Auditados e Protocolo de Reprodutibilidade}
 \addcontentsline{toc}{subsection}{APÊNDICE B -- Catálogo de Módulos Auditados e Protocolo de Reprodutibilidade}
 
+\textbf{Gavetas de sementes (isolamento estatístico):} \texttt{10..499} (desenvolvimento); \texttt{500..999} (calibração); \texttt{1000..1999} (familiarização e validação intermediária, já utilizada); \texttt{3000..6000} (cofre confirmatório final, fechado e protegido por trava \texttt{COFRE\_FINAL\_AUTORIZADO=1}).
+
 A totalidade dos códigos-fonte, suítes de testes automatizados (\texttt{pytest}, relatório salvo em \texttt{pytest.txt}), checkpoints treinados, somas de verificação (\texttt{CHECKSUMS.txt}) e relatórios em JSON (UTF-8) encontra-se publicada sob licença livre no repositório oficial da dissertação (\url{https://github.com/dafnhe-thor-barros/mestrado}, pasta \texttt{simulacoes/v2\_auditado/}). A Tabela~\ref{tab:catalogo_modulos} sintetiza os módulos auditados e o placar de verificação em servidor Linux (\texttt{Intel Core i5-8500T}, \texttt{Python 3.13.5}, NumPy, SciPy, Matplotlib e PyTorch 2.15 CPU).
 
 \begin{table}[htbp]
