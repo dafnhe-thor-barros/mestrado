@@ -1,0 +1,19 @@
+\subsection{Descritivo Técnico por Blocos (Extraído do Código)}
+\label{sec:descritivo_blocos_codigo}
+\begin{table}[htbp]
+\centering
+\caption{Síntese dos módulos implementados em \texttt{simulacoes/v2\_auditado}.}
+\begin{tabular}{llll}
+\hline
+Módulo & Função & Entradas / Saídas & Limitação principal \\
+\hline
+\texttt{modelo\_orbital.py} & Órbita SSO, eclipse, $q_{\text{abs}}$ & $(h,\text{LTAN}) \to (\beta, t_{\text{ecl}}, q_{\text{abs}})$ & Sem CERES; SZA $\le 65^\circ$ \\
+\texttt{modelo\_bess.py} & BESS 108S19P, $V(\text{SoC})$ PCHIP & $(t_{\text{ecl}}, \text{SoC}) \to (n_{\text{par}}, V_{\text{term}})$ & Proxy VL34570/MP176065 \\
+\texttt{modelo\_barramento.py} & HVDC 400 V + Middlebrook & $(P_{\text{pv}}, P_{\text{TI}}, R_{\text{bus}}) \to (Q_{\text{rest}}, \text{MB}_{\text{dB}})$ & $\eta$ fixo em carga leve \\
+\texttt{modelo\_termico.py} & Planta térmica ($N=40$) & $(f, q_{\text{abs}}, q_{\text{rest}}) \to (T_j, T_{\text{raiz}})$ & $R_{\text{int,th}}$ fixo \\
+\texttt{marco5\_tems.py} & Malha fechada + FMECA & $(\text{cfg}, \text{faults}) \to (T_{j,\max}, \text{SoC}_{\min})$ & TEMS local atua só em $f$ \\
+\texttt{modelo\_constelacao.py} & Constelação 20+2 + OISL & $(\text{SoC}, T_j) \to \alpha_{\text{local}}$ & Réplicas estatísticas \\
+\texttt{modelo\_pinn\_deepxde.py} & Backend DeepXDE v1.15.1 & $(X) \to \hat{T}_j$ & \texttt{v3c.pt} fora do cofre \\
+\hline
+\end{tabular}
+\end{table}

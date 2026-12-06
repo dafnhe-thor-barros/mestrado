@@ -97,8 +97,20 @@ SENSOR_MARGEM_K = {"ideal": 0.0, "calibrado": 0.5, "sem_calibracao": 1.5}   # vi
 # - Gaveta 3 (Cofre Confirmatorio Final):     1000..1999  (ex.: 1000..1019, abrir 1x apos congelar codigo)
 GAVETA_CALIBRACAO = (500, 999)
 GAVETA_DESENVOLVIMENTO = (10, 499)
-GAVETA_COFRE = (1000, 1999)
+GAVETA_COFRE = (1000, 1999)   # familiarizacao (ja utilizada; nao confirmatoria)
 GAVETA_FMECA = (2000, 2999)  # gaveta dedicada para cenarios FMECA
+GAVETA_COFRE_FINAL = (3000, 6000)  # cofre confirmatorio final (fechado; exige COFRE_FINAL_AUTORIZADO=1)
+
+
+def check_seed_allowed(seed):
+    """Regra 1: bloqueia sementes do cofre final (3000..6000) sem COFRE_FINAL_AUTORIZADO=1."""
+    s = int(seed)
+    if GAVETA_COFRE_FINAL[0] <= s <= GAVETA_COFRE_FINAL[1]:
+        if os.environ.get("COFRE_FINAL_AUTORIZADO") != "1":
+            raise PermissionError(
+                f"Semente {s} pertence ao cofre final (3000..6000). Defina COFRE_FINAL_AUTORIZADO=1 para executar."
+            )
+    return True
 
 CHECKPOINTS_SHA256 = {   # commit a0f34c6; conferir com simulacoes/v2_auditado/CHECKSUMS.txt (commit b9339ee)
     "v2a.pt": "92B770AA99FCDDE99AE464D00376567D9425162D18D0DB66B96DC64FABC02513",

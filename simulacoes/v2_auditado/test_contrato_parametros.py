@@ -166,3 +166,16 @@ def test_checksums_txt_bate_com_contrato(nome):
 def test_checksums_txt_v2c_bate_com_contrato():
     lido = gc.ler_checksums(os.path.join(PASTA, gc.ARQ))
     assert lido["v2c.pt"] == cp.CHECKPOINTS_SHA256["v2c.pt"].upper()
+
+
+def test_trava_cofre_final_3000_6000(monkeypatch):
+    import pytest
+    import contrato_parametros as cp
+    monkeypatch.delenv("COFRE_FINAL_AUTORIZADO", raising=False)
+    with pytest.raises(PermissionError):
+        cp.check_seed_allowed(3000)
+    with pytest.raises(PermissionError):
+        cp.check_seed_allowed(6000)
+    assert cp.check_seed_allowed(1000) is True
+    monkeypatch.setenv("COFRE_FINAL_AUTORIZADO", "1")
+    assert cp.check_seed_allowed(3000) is True
